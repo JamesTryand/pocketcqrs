@@ -358,6 +358,10 @@ type ReadModel struct {
 	// data-subject id. `via` (a subject resolved through another read
 	// model) is not read here, so a document using it is refused.
 	SelfAccess *ReadModelSelfAccess `json:"selfAccess,omitempty"`
+	// Public (schema 6.3.0): anyone, signed in or not, may read every row. Said
+	// explicitly, never assumed; not with RequiredRole or SelfAccess, and a
+	// read model holding personal data is refused when it says it.
+	Public bool `json:"public,omitempty"`
 	// RowKeyField (schema 3.14.0): the field of each event this read model
 	// is built from (and removed by) that names the row it updates, in
 	// place of the event's stream. Every such event must carry it.

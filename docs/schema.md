@@ -116,6 +116,7 @@ enforces them on every list, view and realtime subscription:
 | `requiredRole` | a caller whose role is one of them: every row |
 | `selfAccess.subjectField` (3.2.0) | any caller: the rows whose subject field is their own subject id |
 | a scope with `grantsAccess` (3.8.0) | any caller: the rows a row of the scope's read model selects for their subject id |
+| `public: true` (6.3.0) | anyone, signed in or not: every row, as `//@rule <collection> public`; refused with `requiredRole`, `selfAccess` or a `pii` field |
 | none of these | every signed-in caller (3.8.0), as `//@rule <collection> authenticated` |
 
 The caller's role and subject id are fields of their auth record:
@@ -129,7 +130,9 @@ generated read route (`queryroute.Spec`'s `RequiredRole`, `SelfSubject`,
 `SelfParam` and `Grants`, with the host's `ResolveOwnRole` and `SubjectOf`
 hooks; registering without the hooks a rule needs fails), and a read model with
 any access rule has PocketBase's own record API locked to superusers so the
-route is the only way to read it.
+route is the only way to read it. A public read model's route (`Spec.Public`)
+needs no sign-in, and registering one with personal data or an access rule
+fails.
 
 ### Who may send a command
 

@@ -669,6 +669,7 @@ func (m *mapper) mapReadModels() {
 			Filters:         m.mapFilters(id, rm),
 			RequiredRole:    append([]string(nil), rm.RequiredRole...),
 			SelfAccess:      m.mapSelfAccess(id, rm),
+			Public:          m.mapPublic(id, rm),
 			RemovedBy:       m.mapRemovals(id, rm),
 			RowKeyField:     m.mapRowKeyField(id, rm),
 			RowsPerListItem: m.mapRowsPerListItem(id, rm),
@@ -866,6 +867,26 @@ func (m *mapper) mapRemovals(id string, rm ReadModel) []string {
 		out = append(out, m.eventType(ev))
 	}
 	return out
+}
+
+// mapPublic carries public (schema 6.3.0) through, refusing what would open
+// more than the document meant: a public read model holding personal data,
+// or one that also narrows who may read it.
+func (m *mapper) mapPublic(id string, rm ReadModel) bool {
+	if !rm.Public {
+		return false
+	}
+	if len(rm.RequiredRole) > 0 || rm.SelfAccess != nil {
+		m.rep.errorf("read model %q: public cannot be combined with requiredRole or selfAccess", id)
+		return false
+	}
+	for _, f := range rm.Fields {
+		if f.PII {
+			m.rep.errorf("read model %q: public, but field %q is personal data: a public read model may hold none", id, f.Name)
+			return false
+		}
+	}
+	return true
 }
 
 // mapSelfAccess carries selfAccess through. Its subject field must be one

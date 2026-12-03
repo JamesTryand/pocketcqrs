@@ -60,6 +60,10 @@ func authField(name, def string) string {
 // An empty subject id never matches, so a caller without one sees only
 // what a role gives them.
 func (d Domain) readRule(rm ReadModel) (rule string, ok bool) {
+	// schema 6.3.0: said to be public, it is, whatever the default
+	if rm.Public {
+		return "public", true
+	}
 	if !rm.HasAccessRules() {
 		if d.SignedInByDefault {
 			return "authenticated", true

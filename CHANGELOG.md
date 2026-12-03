@@ -3,6 +3,19 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.35.0 — a read model anyone may read (schema 6.3.0)
+
+### Added
+
+- Schema 6.3.0's `public`: a read model that says `"public": true` is readable by anyone, signed in or not. The JS
+  target generates `//@rule <collection> public`; the Go target's read route (`queryroute.Spec.Public`) and its live
+  route need no sign-in. A read model saying nothing keeps the signed-in default, so a page meant to be public says
+  so in its document and regenerating keeps it (a feedback demo's results page turned signed-in-only when v0.34.0
+  regenerated it).
+- Refused, never opened: `schema import` refuses a public read model with a `pii` field or with `requiredRole` or
+  `selfAccess`; `queryroute.Register` refuses a public spec with personal data or an access rule.
+- The vendored EventModel schema is 6.3.0.
+
 ## v0.34.0 — a system's edges from several coordinating documents
 
 ### Added

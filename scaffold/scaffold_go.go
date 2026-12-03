@@ -1202,6 +1202,9 @@ func queryGo(pkg string, rm ReadModel, on []string) string {
 		}
 		fmt.Fprintf(&b, "\tPII:        map[string]string{%s},\n", strings.Join(pairs, ", "))
 	}
+	if rm.Public {
+		b.WriteString("\tPublic:     true,\n")
+	}
 	if len(rm.RequiredRole) > 0 {
 		fmt.Fprintf(&b, "\tRequiredRole: []string{%s},\n", quotedList(rm.RequiredRole))
 	}

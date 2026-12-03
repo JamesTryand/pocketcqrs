@@ -257,6 +257,9 @@ type ReadModel struct {
 	// SelfAccess (schema 3.2.0/3.8.0): a caller without RequiredRole sees
 	// their own rows. See readRule.
 	SelfAccess *SelfAccess `json:"selfAccess,omitempty"`
+	// Public (schema 6.3.0): anyone may read every row, signed in or not. See
+	// readRule (the JS target's //@rule) and the Go target's queryroute.Spec.
+	Public bool `json:"public,omitempty"`
 	// RowKeyField (schema 3.14.0) names the field of each event the read
 	// model is built from (and removed by) that names the row it updates,
 	// in place of the event's stream: one stream's events can update many

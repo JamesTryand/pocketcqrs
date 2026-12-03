@@ -90,6 +90,10 @@ type Spec struct {
 	// each subject for their own rows): personal data is never readable by
 	// default.
 	RequiredRole []string
+	// Public (schema 6.3.0): anyone, signed in or not, reads every row: the
+	// read and live routes need no sign-in. Refused with personal data or
+	// with any access rule.
+	Public bool
 	// SelfSubject is the column naming each row's data subject, from the
 	// read model's selfAccess (schema 3.2.0): a caller without
 	// RequiredRole sees the rows whose SelfSubject is their own subject id
@@ -165,6 +169,9 @@ func (s Spec) validate(cfg Config) error {
 	if !cols[s.Key] {
 		return fmt.Errorf("queryroute %s: key %q is not a column", s.Collection, s.Key)
 	}
+	if s.Public && (len(s.PII) > 0 || s.hasAccessRules()) {
+		return fmt.Errorf("queryroute %s: public, but it holds personal data or narrows who may read it", s.Collection)
+	}
 	for col, subj := range s.PII {
 		if !cols[col] || !cols[subj] {
 			return fmt.Errorf("queryroute %s: pii column %q and its subject %q must both be columns", s.Collection, col, subj)
@@ -234,21 +241,28 @@ func Register(se *core.ServeEvent, spec Spec, cfg Config) error {
 			return err
 		}
 	}
-	se.Router.GET(PathPrefix+spec.Collection, func(re *core.RequestEvent) error {
+	read := se.Router.GET(PathPrefix+spec.Collection, func(re *core.RequestEvent) error {
 		return serve(re, spec, cfg)
-	}).Bind(apis.RequireAuth())
+	})
 	// the same query with its terms in the body, so a search by a personal
 	// field never has to be in a URL
-	se.Router.POST(PathPrefix+spec.Collection, func(re *core.RequestEvent) error {
+	search := se.Router.POST(PathPrefix+spec.Collection, func(re *core.RequestEvent) error {
 		return servePost(re, spec, cfg)
-	}).Bind(apis.RequireAuth())
+	})
 	// its live route: the same result, pushed when it changes (see live).
 	// A read model whose record API is locked gets no PocketBase realtime,
 	// so this is how a screen stays current for it.
 	hubOf(se.App).watch(se.App, spec, cfg)
-	se.Router.GET(PathPrefix+spec.Collection+LiveSuffix, func(re *core.RequestEvent) error {
+	lv := se.Router.GET(PathPrefix+spec.Collection+LiveSuffix, func(re *core.RequestEvent) error {
 		return live(re, spec, cfg)
-	}).Bind(apis.RequireAuth())
+	})
+	// a public read model (schema 6.3.0) is read without signing in; every
+	// other one needs a signed-in caller, whose access answer() then decides
+	if !spec.Public {
+		read.Bind(apis.RequireAuth())
+		search.Bind(apis.RequireAuth())
+		lv.Bind(apis.RequireAuth())
+	}
 	return nil
 }
 
