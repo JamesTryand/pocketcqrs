@@ -3,6 +3,22 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.36.0 — the QUERY method on read routes and their live streams
+
+### Added
+
+- **`QUERY /api/cqrs/rm/{collection}`** and **`QUERY /api/cqrs/rm/{collection}/live`** (the HTTP QUERY method, IETF
+  httpbis draft: safe and idempotent, the terms in the body; the user's suggestion, venture-overview hub QUESTIONS
+  DC1). The read answers as the POST does; the live route opens the same stream as its GET, its terms read once from
+  a JSON object body. A search by a personal field (an address) can now be followed by subscription without its term
+  in a URL (Q1), where before a caller had to read again on a timer. `queryroute.MethodQuery` names the method.
+
+### Fixed
+
+- With `Config.RefusePersonalTermsInURL` on, the GET live route now refuses a personal term in its query string as
+  the GET read route does (`400`, naming POST and QUERY). Before, the live route was not checked (its test recorded it
+  as "unaffected": it had no way to take terms in a body).
+
 ## v0.35.0 — a read model anyone may read (schema 6.3.0)
 
 ### Added

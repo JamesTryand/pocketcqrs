@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,8 +25,18 @@ type sse struct {
 
 func openLive(t *testing.T, base, token, path string) *sse {
 	t.Helper()
+	return openLiveWith(t, base, token, http.MethodGet, path, "")
+}
+
+// openLiveWith opens a live route with any method and body (QUERY, v0.36.0).
+func openLiveWith(t *testing.T, base, token, method, path, body string) *sse {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, base+path, rd)
 	if token != "" {
 		req.Header.Set("Authorization", token)
 	}
@@ -117,6 +128,30 @@ func TestLiveRouteSendsTheViewersResultAndChanges(t *testing.T) {
 	save("t6", "a2") // a2's own
 	if name, data := live.next(); name != "view" || viewKeys(t, data, "ticketId") != "t2,t6" {
 		t.Fatalf("the next push is the changed result, not a repeat: %s %s", name, data)
+	}
+}
+
+// QUERY (v0.36.0) follows the same view with its terms in the body: the first push, then each change that commits.
+func TestLiveRouteByQueryFollowsChanges(t *testing.T) {
+	srv, app, tokens := accessFixture(t, tickets)
+	live := openLiveWith(t, srv.URL, tokens["a2"], queryroute.MethodQuery, queryroute.PathPrefix+"tickets/live",
+		`{"ticketId":"t6"}`)
+	if live.status != http.StatusOK {
+		t.Fatalf("QUERY live route: %d", live.status)
+	}
+	if name, data := live.next(); name != "view" || viewKeys(t, data, "ticketId") != "" {
+		t.Fatalf("first push: nothing matches yet: %s %s", name, data)
+	}
+	col, _ := app.FindCollectionByNameOrId("tickets")
+	rec := core.NewRecord(col)
+	rec.Set("ticketId", "t6")
+	rec.Set("agentId", "a2")
+	rec.Set("teamId", "g2")
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if name, data := live.next(); name != "view" || viewKeys(t, data, "ticketId") != "t6" {
+		t.Fatalf("the change is pushed, through the terms in the body: %s %s", name, data)
 	}
 }
 

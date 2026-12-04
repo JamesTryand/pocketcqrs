@@ -75,7 +75,10 @@ Each read model gets a generated route spec (`<collection>_query.go`) served by 
 ## Watching it live
 
 Locking the record API also takes away PocketBase realtime, so every generated route has a live
-twin: `GET /api/cqrs/rm/{collection}/live`, server-sent events.
+twin: `GET /api/cqrs/rm/{collection}/live`, server-sent events. Since v0.36.0 it also answers
+`QUERY` with the terms in a JSON object body, so a search by a personal field can be followed
+without its term in a URL; with `Config.RefusePersonalTermsInURL` a GET live route searching a
+personal field is a `400` too, as the GET read route is.
 
 - It sends `event: view` with the **same body** `GET /api/cqrs/rm/{collection}` returns for this
   viewer: the same access rules, the same reveals, the same query params. A caller the read route

@@ -254,7 +254,24 @@ func Register(se *core.ServeEvent, spec Spec, cfg Config) error {
 	// so this is how a screen stays current for it.
 	hubOf(se.App).watch(se.App, spec, cfg)
 	lv := se.Router.GET(PathPrefix+spec.Collection+LiveSuffix, func(re *core.RequestEvent) error {
-		return live(re, spec, cfg)
+		query := re.Request.URL.Query()
+		if refused := personalTermsInURL(spec, cfg, query); refused != "" {
+			return re.JSON(failed(http.StatusBadRequest, refused))
+		}
+		return live(re, spec, cfg, query)
+	})
+	// QUERY (the HTTP QUERY method, IETF httpbis draft: safe and idempotent, its terms in the body; hub QUESTIONS
+	// DC1, the user's suggestion): the read and its live stream with the terms in a JSON object body, as POST takes
+	// them, so a search by a personal field is never in a URL and can still be followed
+	query := se.Router.Route(MethodQuery, PathPrefix+spec.Collection, func(re *core.RequestEvent) error {
+		return servePost(re, spec, cfg)
+	})
+	lq := se.Router.Route(MethodQuery, PathPrefix+spec.Collection+LiveSuffix, func(re *core.RequestEvent) error {
+		terms, status, msg := termsOf(re)
+		if status != 0 {
+			return re.JSON(failed(status, msg))
+		}
+		return live(re, spec, cfg, terms)
 	})
 	// a public read model (schema 6.3.0) is read without signing in; every
 	// other one needs a signed-in caller, whose access answer() then decides
@@ -262,6 +279,8 @@ func Register(se *core.ServeEvent, spec Spec, cfg Config) error {
 		read.Bind(apis.RequireAuth())
 		search.Bind(apis.RequireAuth())
 		lv.Bind(apis.RequireAuth())
+		query.Bind(apis.RequireAuth())
+		lq.Bind(apis.RequireAuth())
 	}
 	return nil
 }
@@ -449,16 +468,29 @@ func answer(re *core.RequestEvent, spec Spec, cfg Config, terms url.Values) (int
 
 func serve(re *core.RequestEvent, spec Spec, cfg Config) error {
 	query := re.Request.URL.Query()
-	if cfg.RefusePersonalTermsInURL {
-		for _, f := range spec.Match {
-			if _, ok := query[f.Param]; ok && f.PII {
-				return re.JSON(failed(http.StatusBadRequest, fmt.Sprintf(
-					"'%s' searches personal data, which must not be in a URL: send the search as POST %s%s "+
-						"with the terms in a JSON object body", f.Param, PathPrefix, spec.Collection)))
-			}
-		}
+	if refused := personalTermsInURL(spec, cfg, query); refused != "" {
+		return re.JSON(failed(http.StatusBadRequest, refused))
 	}
 	return re.JSON(answer(re, spec, cfg, query))
+}
+
+// MethodQuery is the HTTP QUERY method: a safe, idempotent request whose terms are its body.
+const MethodQuery = "QUERY"
+
+// personalTermsInURL is why a GET (the read or its live stream) is refused when RefusePersonalTermsInURL is on and
+// its query string searches a personal field, or "" when it is not. Before v0.36.0 the live stream was not checked.
+func personalTermsInURL(spec Spec, cfg Config, query url.Values) string {
+	if !cfg.RefusePersonalTermsInURL {
+		return ""
+	}
+	for _, f := range spec.Match {
+		if _, ok := query[f.Param]; ok && f.PII {
+			return fmt.Sprintf("'%s' searches personal data, which must not be in a URL: send the search as POST or "+
+				"QUERY %s%s (or QUERY %s%s%s to follow it) with the terms in a JSON object body", f.Param, PathPrefix,
+				spec.Collection, PathPrefix, spec.Collection, LiveSuffix)
+		}
+	}
+	return ""
 }
 
 // maxQueryBody caps a POST query's body: its terms are a few short values.

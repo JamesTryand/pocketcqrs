@@ -105,9 +105,16 @@ rule of its own.
 
 ```
 GET  /api/cqrs/rm/{collection}?name=al&perPage=20
-POST /api/cqrs/rm/{collection}        {"email":"a@b.example","perPage":20}
-GET  /api/cqrs/rm/{collection}/live?...
+POST  /api/cqrs/rm/{collection}        {"email":"a@b.example","perPage":20}
+QUERY /api/cqrs/rm/{collection}        {"email":"a@b.example","perPage":20}
+GET   /api/cqrs/rm/{collection}/live?...
+QUERY /api/cqrs/rm/{collection}/live   {"email":"a@b.example"}
 ```
+
+Since v0.36.0 each also answers the HTTP **QUERY** method (the IETF httpbis draft: safe and idempotent, its terms
+in the body): `QUERY` on the read route answers exactly as the POST does, and `QUERY` on the live route opens the
+same stream as the GET, its terms taken once from a JSON object body. So a search by a personal field can be
+followed without its term ever being in a URL.
 
 A read model's generated route (package `queryroute`; Go target). The GET takes
 its terms in the query string: a plain column's value as a filter, a `match`
@@ -120,7 +127,7 @@ that is not a JSON object is a `400`.
 
 **Send a search by a personal field (an email, an address) as POST**, so the
 term is never in a URL, where access logs, proxies and browser history keep
-it. A GET doing so works for now, while callers move; the host option
+it; to follow such a search, `QUERY` its live route (v0.36.0). A GET doing so works for now, while callers move; the host option
 `queryroute.Config.RefusePersonalTermsInURL` (off by default) answers it `400`,
 naming POST, and will be turned on once callers have moved (decided
 2026-11-21). A generated host builds `queryroute.Config` in generated code, so

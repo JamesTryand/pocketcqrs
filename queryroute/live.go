@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -95,12 +96,12 @@ func (h *hub) subscribe(collection string) (chan struct{}, func()) {
 // (or an erasure) changes it. It ends when the viewer disconnects, or with
 // `event: expired` when their token does. Nothing polls: each push follows
 // a notice from the write that caused it.
-func live(re *core.RequestEvent, spec Spec, cfg Config) error {
+func live(re *core.RequestEvent, spec Spec, cfg Config, terms url.Values) error {
 	h := hubOf(re.App)
 	notices, unsubscribe := h.subscribe(spec.Collection)
 	defer unsubscribe()
 
-	status, body := answer(re, spec, cfg, re.Request.URL.Query())
+	status, body := answer(re, spec, cfg, terms)
 	if status != http.StatusOK {
 		return re.JSON(status, body) // refused (or failing) before any stream
 	}
@@ -150,7 +151,7 @@ func live(re *core.RequestEvent, spec Spec, cfg Config) error {
 			_ = send("expired", map[string]string{"reason": "the token expired; open the view again"})
 			return nil
 		case <-notices:
-			status, body := answer(re, spec, cfg, re.Request.URL.Query())
+			status, body := answer(re, spec, cfg, terms)
 			event := "view"
 			if status != http.StatusOK {
 				event = "error" // e.g. the key service is down: say so, keep the stream
