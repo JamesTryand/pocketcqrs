@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -124,6 +125,14 @@ func fakeBackend(t *testing.T) *httptest.Server {
 	// to "running" would let a broken mode banner pass
 	mux.HandleFunc("GET /api/cqrs/catalog", authed(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(strings.Replace(sampleCatalog, `"mode": "running"`, `"mode": "`+mode+`"`, 1)))
+	}))
+	// the catalog's live route (v0.37.0): the catalog at once, again once the engine moves, then the stream ends
+	mux.HandleFunc("GET /api/cqrs/catalog/live", authed(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < 2; i++ {
+			fmt.Fprintf(w, "event: catalog\ndata: {\"totals\":{\"maxPosition\":%d}}\n\n", 6+i)
+			w.(http.Flusher).Flush()
+		}
 	}))
 	mux.HandleFunc("GET /api/cqrs/streams", authed(func(w http.ResponseWriter, r *http.Request) {
 		streams := []StreamInfo{
@@ -1442,5 +1451,48 @@ func TestProjectionRebuildRequest(t *testing.T) {
 	resp.Body.Close()
 	if !strings.Contains(body, "The rebuild request failed") {
 		t.Errorf("a refused request must be reported:\n%s", body)
+	}
+}
+
+// TestCatalogLiveRelaysChanges (v0.37.0, venture-overview hub QUESTIONS CZ item 4): the page's live panels follow
+// /live/catalog, which relays each of the backend's catalog pushes as `changed`; nothing reads on a timer, and the
+// panels' trigger is that event.
+func TestCatalogLiveRelaysChanges(t *testing.T) {
+	backend := fakeBackend(t)
+	dash := httptest.NewServer(newServer(backend.URL).routes())
+	t.Cleanup(dash.Close)
+	client := dashboardClient(t)
+	login(t, client, dash.URL)
+
+	resp, err := client.Get(dash.URL + "/live/catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("live catalog: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if n := strings.Count(string(raw), "event: changed"); n != 2 {
+		t.Fatalf("two backend pushes, want two changes relayed, got %d: %q", n, raw)
+	}
+	if strings.Contains(string(raw), "maxPosition") {
+		t.Error("the relay passes the catalog on; the page needs only the word")
+	}
+	if !strings.Contains(get(t, client, dash.URL+"/"), `hx-trigger="changed from:body"`) || strings.Contains(livePoll, "every") {
+		t.Error("the live panels still read on a timer")
+	}
+
+	// a sign-in the backend refuses: 204, so the browser's EventSource stops rather than reconnecting
+	plain := dashboardClient(t)
+	req, _ := http.NewRequest(http.MethodGet, dash.URL+"/live/catalog", nil)
+	req.AddCookie(&http.Cookie{Name: authCookieName, Value: "expired"})
+	r2, err := plain.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusNoContent {
+		t.Fatalf("a refused sign-in: want 204, got %d", r2.StatusCode)
 	}
 }

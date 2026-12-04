@@ -86,6 +86,34 @@ func (c *BackendClient) do(ctx context.Context, method, path, token string, body
 	return nil
 }
 
+// CatalogLive opens the catalog's live route (GET /api/cqrs/catalog/live, pocketcqrs v0.37.0): server-sent events,
+// `event: catalog` at once and again whenever the engine moves. The caller reads it until ctx ends, and closes it.
+// No client timeout: the stream lives as long as the page that asked for it.
+func (c *BackendClient) CatalogLive(ctx context.Context, token string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/cqrs/catalog/live", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", token)
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("backend unreachable: %w", err)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		resp.Body.Close()
+		return nil, ErrUnauthorized
+	}
+	if resp.StatusCode >= 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resp.Body.Close()
+		return nil, &HTTPError{StatusCode: resp.StatusCode, Detail: strings.TrimSpace(string(snippet))}
+	}
+	return resp.Body, nil
+}
+
 // AuthWithPassword signs a superuser in through PocketBase's public auth
 // endpoint and returns the auth token. Failed credentials surface as
 // ErrUnauthorized (PocketBase answers them with 400, not 401).

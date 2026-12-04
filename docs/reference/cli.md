@@ -431,6 +431,7 @@ contains the route's capability string also passes:
 | `GET /api/cqrs/deadletters` | `ops.deadletters.read` |
 | `GET /api/cqrs/admin/mode` | `ops.mode.read` |
 | `GET /api/cqrs/catalog` | `ops.catalog.read` |
+| `GET /api/cqrs/catalog/live` | `ops.catalog.read` |
 
 `pocketcqrs` provisions a `roles` auth collection for this (every login
 method enabled — a role record is a real person signing in, unlike

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,8 +32,11 @@ var pages = []string{
 	"aggregates", "streams", "stream", "events", "consumers", "system", "functions", "scaffold",
 }
 
-// livePoll is the hx-trigger interval of every self-refreshing panel, held
-// in one place so a page and the fragment that replaces it cannot disagree.
+// livePoll is the hx-trigger of every self-refreshing panel, held in one place so a page and the fragment that
+// replaces it cannot disagree. Since v0.37.0 (venture-overview hub QUESTIONS CZ item 4) it is an event, not an
+// interval: the page follows GET /live/catalog, which relays the backend's catalog live route, and each push fires
+// `changed` on the body, so a panel reads again only when the engine has moved. Before, every panel read every 2
+// seconds whatever happened (polling: cqrs-patterns rule 11). What follows was the reasoning for that interval:
 //
 // Both live panels are catalog-backed, and the catalog re-derives its log
 // statistics on each call, so this is deliberately one dial rather than a
@@ -42,7 +46,7 @@ var pages = []string{
 // gone from the 4.0.0-beta6 build): polling stops because the swapped-in
 // element carries no hx-trigger, which is why every polled fragment renders
 // its own trigger attributes.
-const livePoll = "every 2s"
+const livePoll = "changed from:body"
 
 type server struct {
 	backend    *BackendClient
@@ -103,6 +107,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /consumers/{name}/rebuild", s.requireAuth(s.projectionRebuild))
 
 	// htmx fragments: the same {{define}}s the pages render, on their own
+	mux.HandleFunc("GET /live/catalog", s.requireAuth(s.catalogLive))
 	mux.HandleFunc("GET /fragments/overview", s.requireAuth(s.overviewFragment))
 	mux.HandleFunc("GET /fragments/checkpoints", s.requireAuth(s.checkpointsFragment))
 	mux.HandleFunc("GET /fragments/deadletters", s.requireAuth(s.deadLettersFragment))
@@ -178,6 +183,43 @@ func clearAuthCookie(w http.ResponseWriter) {
 }
 
 type authedHandler func(http.ResponseWriter, *http.Request, string)
+
+// catalogLive relays the backend's catalog live route to the page as `event: changed` (its live panels then read
+// their fragment again), for as long as the page keeps it open. Nothing here reads on a timer. A sign-in the backend
+// no longer accepts answers 204, which tells the browser's EventSource to stop rather than reconnect.
+func (s *server) catalogLive(w http.ResponseWriter, r *http.Request, token string) {
+	stream, err := s.backend.CatalogLive(r.Context(), token)
+	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.Error(w, "the backend's catalog stream is unavailable", http.StatusBadGateway)
+		return
+	}
+	defer stream.Close()
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming is not supported", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	sc := bufio.NewScanner(stream)
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	for sc.Scan() {
+		if sc.Text() != "event: catalog" {
+			continue
+		}
+		if _, err := fmt.Fprint(w, "event: changed\ndata: {}\n\n"); err != nil {
+			return
+		}
+		flusher.Flush()
+	}
+}
 
 func (s *server) requireAuth(h authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -30,6 +30,18 @@
 </script>
 <script type="module" src="/assets/webawesome/webawesome.loader.js"></script>
 <script src="/assets/vendor/htmx.min.js" defer></script>
+<script>
+  // Live panels (v0.37.0, venture-overview hub QUESTIONS CZ item 4): a page with any follows /live/catalog, which
+  // tells it when the engine has moved, and fires `changed` on the body; each live panel's trigger is that event,
+  // so it reads its fragment again only then. Nothing reads on a timer.
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!document.querySelector('[hx-get^="/fragments/"]') || !window.EventSource) return;
+    var live = new EventSource('/live/catalog');
+    live.addEventListener('changed', function () {
+      document.body.dispatchEvent(new CustomEvent('changed'));
+    });
+  });
+</script>
 {{end}}
 
 {{/* Feed pagination. Older walks back down the log (before=), Newer walks

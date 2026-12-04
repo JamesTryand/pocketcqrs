@@ -339,6 +339,18 @@ The `mermaid` field carries the platform flowchart as Mermaid source (the
 same rendering the CLI embeds in Markdown), so consumers can show the
 diagram without reimplementing the renderer.
 
+```
+GET /api/cqrs/catalog/live
+```
+
+Since v0.37.0, the same catalog as server-sent events: `event: catalog` with
+the document at once, then again whenever the engine's progress changes (a
+consumer's checkpoint moves as it applies an append, or it blocks). An
+unchanged catalog is not sent again, and nothing is sent on a timer. Same
+auth as the catalog. The ops dashboard's live panels follow it instead of
+reading the catalog every 2 seconds. In Go, `consumers.Engine.WatchProgress`
+is the notice underneath.
+
 ## Operations
 
 The operational API is the platform's public log interface — dashboards and

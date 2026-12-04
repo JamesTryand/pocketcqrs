@@ -319,7 +319,12 @@ type Engine struct {
 	// pass, for Status. Written only by the pass.
 	progressMu sync.Mutex
 	progress   map[string]progress
-	now        func() time.Time
+
+	// watchers are told (coalesced, never blocking the engine) when a consumer's checkpoint, head or blocked state
+	// changes (WatchProgress, v0.37.0)
+	watchMu  sync.Mutex
+	watchers map[chan struct{}]struct{}
+	now      func() time.Time
 }
 
 // NewEngine creates an Engine that both polls store and checkpoints
@@ -422,8 +427,49 @@ func (e *Engine) Status() []Status {
 
 func (e *Engine) record(name string, p progress) {
 	e.progressMu.Lock()
+	before, had := e.progress[name]
 	e.progress[name] = p
 	e.progressMu.Unlock()
+	if !had || before.checkpoint != p.checkpoint || before.blocked != p.blocked || headOf(before) != headOf(p) {
+		e.tellWatchers()
+	}
+}
+
+func headOf(p progress) int64 {
+	if p.head == nil {
+		return -1
+	}
+	return *p.head
+}
+
+// WatchProgress returns a channel told when any consumer's progress changes (its checkpoint, the log's head it
+// last saw, or whether it is blocked), and a function that stops it. Notices coalesce: a watcher already holding
+// one gets no second, so it reads the state once more for any number of changes (v0.37.0; the dashboard's live
+// panels follow it instead of reading every 2 seconds, venture-overview hub QUESTIONS CZ item 4).
+func (e *Engine) WatchProgress() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	e.watchMu.Lock()
+	if e.watchers == nil {
+		e.watchers = map[chan struct{}]struct{}{}
+	}
+	e.watchers[ch] = struct{}{}
+	e.watchMu.Unlock()
+	return ch, func() {
+		e.watchMu.Lock()
+		delete(e.watchers, ch)
+		e.watchMu.Unlock()
+	}
+}
+
+func (e *Engine) tellWatchers() {
+	e.watchMu.Lock()
+	defer e.watchMu.Unlock()
+	for ch := range e.watchers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (e *Engine) recorded(name string) (progress, bool) {

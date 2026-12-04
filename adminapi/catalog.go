@@ -1,7 +1,10 @@
 package adminapi
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/pocketbase/pocketbase/apis"
@@ -57,4 +60,60 @@ func RegisterCatalogRoute(e *core.ServeEvent, s *State) {
 		}
 		return re.JSON(http.StatusOK, cat)
 	}).Bind(authverify.RequireCapabilityCached(s.Verifier, capOpsCatalogRead))
+	// v0.37.0 (venture-overview hub QUESTIONS CZ item 4): the same catalog as server-sent events, `event: catalog`
+	// first and then again whenever the engine's progress changes (a consumer's checkpoint moving with each append it
+	// applies, or blocking), never on a timer; an unchanged catalog is not sent again
+	e.Router.GET("/api/cqrs/catalog/live", func(re *core.RequestEvent) error {
+		return s.serveCatalogLive(re)
+	}).Bind(authverify.RequireCapabilityCached(s.Verifier, capOpsCatalogRead))
+}
+
+func (s *State) serveCatalogLive(re *core.RequestEvent) error {
+	if s.Engine == nil {
+		return apis.NewBadRequestError("no engine on this node", nil)
+	}
+	notices, stop := s.Engine.WatchProgress()
+	defer stop()
+	flusher, ok := re.Response.(http.Flusher)
+	if !ok {
+		return re.JSON(http.StatusInternalServerError, map[string]string{"error": "streaming is not supported"})
+	}
+	ctx := re.Request.Context()
+	build := func() ([]byte, error) {
+		cat, err := s.BuildCatalog(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(cat)
+	}
+	first, err := build()
+	if err != nil {
+		return apis.NewBadRequestError(err.Error(), err)
+	}
+	h := re.Response.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Connection", "keep-alive")
+	re.Response.WriteHeader(http.StatusOK)
+	last := first
+	if _, err := fmt.Fprintf(re.Response, "event: catalog\ndata: %s\n\n", first); err != nil {
+		return nil
+	}
+	flusher.Flush()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-notices:
+			data, err := build()
+			if err != nil || bytes.Equal(data, last) {
+				continue
+			}
+			last = data
+			if _, err := fmt.Fprintf(re.Response, "event: catalog\ndata: %s\n\n", data); err != nil {
+				return nil
+			}
+			flusher.Flush()
+		}
+	}
 }

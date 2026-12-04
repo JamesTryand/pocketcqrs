@@ -1,6 +1,7 @@
 // DASH.4 headless-Edge probe: the things HTTP assertions cannot see.
 //
-//   1. htmx actually loads and its polls actually fire.
+//   1. htmx actually loads, and (v0.37.0) its panels read only when the engine moves: nothing while it is quiet,
+//      and at once when a command lands (the page follows /live/catalog; venture-overview hub QUESTIONS CZ item 4).
 //   2. Web Awesome upgrades components that arrive in a SWAP, not just at
 //      load (the autoloader's MutationObserver) — otherwise polled rows
 //      render as undefined elements: unstyled text, no icons, no error.
@@ -61,8 +62,8 @@ check(
 
 const before = polls.length;
 await sleep(5200);
-const fired = polls.length - before;
-check(fired >= 2, `polling fires (${fired} fragment requests in ~5s at every 2s)`);
+const quiet = polls.length - before;
+check(quiet === 0, `nothing is read while the engine is quiet (${quiet} fragment requests in ~5s; it was every 2s)`);
 
 // components that arrived in a SWAP must be upgraded by the WA autoloader
 const swapped = await page.evaluate(() => {
@@ -76,7 +77,7 @@ const swapped = await page.evaluate(() => {
     shadow: !!tag?.shadowRoot,
   };
 });
-check(swapped.hasBody && swapped.powered, 'the swapped-in table body is htmx-processed (polling continues)');
+check(swapped.hasBody && swapped.powered, 'the swapped-in table body is htmx-processed (it keeps its trigger)');
 check(swapped.defined && swapped.shadow, 'a <wa-tag> inside swapped rows upgraded', JSON.stringify(swapped));
 
 // ------------------------------------------------- out-of-band rider, live
@@ -104,13 +105,15 @@ await admin('/api/cqrs/admin/reload', { method: 'POST' }); // effect tier: any m
 await sleep(500);
 
 const pendingBefore = await page.evaluate(() => document.querySelector('#dl-pending')?.textContent.trim());
+const readsBefore = polls.length;
 await admin(`/api/cqrs/task/probe-${Date.now()}/CreateTask`, {
   method: 'POST',
   body: JSON.stringify({ title: 'probe' }),
 });
 // that delivery fails, so it becomes a dead letter. The page is never
-// reloaded — only the 2s poll and its out-of-band rider can show it.
+// reloaded: only the push and the fragment's out-of-band rider can show it.
 await sleep(6000);
+check(polls.length > readsBefore, `the command's move is pushed and the panel reads again (${polls.length - readsBefore} reads)`);
 const pendingAfter = await page.evaluate(() => document.querySelector('#dl-pending')?.textContent.trim());
 const headAfter = await page.evaluate(() => document.querySelector('#log-head')?.textContent.trim());
 check(

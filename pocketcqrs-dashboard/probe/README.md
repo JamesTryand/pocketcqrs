@@ -6,7 +6,7 @@ one exists because it caught a real defect that every other gate passed:
 | probe | what it proves | the bug that earned it |
 | --- | --- | --- |
 | `components.mjs` | every `<wa-*>` element actually upgraded (`shadowRoot`), and the event-modeling post-it colours hold in dark mode | the whole vendored tree was the wrong build, so **no** component ever defined — over HTTP the page looked perfect |
-| `live.mjs` | htmx polls fire, swapped-in rows are re-processed, a `<wa-tag>` arriving in a swap upgrades, and an out-of-band rider updates a figure outside the swapped table | polling that stops after one tick, and swapped rows rendering as undefined elements — both silent |
+| `live.mjs` | panels read only when the engine moves (none in five quiet seconds; one after a command, v0.37.0), swapped-in rows are re-processed, a `<wa-tag>` arriving in a swap upgrades, and an out-of-band rider updates a figure outside the swapped table | polling that stops after one tick, and swapped rows rendering as undefined elements — both silent |
 | `system.mjs` | the System page boots, the reload indicator is hidden while idle, and the report swaps in place | — |
 | `editor.mjs` | CodeMirror attaches, **writes through to the `<textarea>` htmx submits**, re-attaches after a swap, and the typed source is what reaches the backend | a save that landed and was then overwritten by a second request the same click fired; every endpoint's own test passed |
 | `scaffold.mjs` | the wizard's components boot, and filling it in a browser really generates a slice | Web Awesome inputs are form-associated custom elements: their values reach a plain form submit, which no server-side test can confirm |

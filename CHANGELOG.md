@@ -3,6 +3,22 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.37.0 — the catalog followed live; the dashboard reads only when the engine moves
+
+### Added
+
+- **`GET /api/cqrs/catalog/live`**: the catalog as server-sent events, at once and again whenever the engine's
+  progress changes; an unchanged catalog is not sent again. `consumers.Engine.WatchProgress` tells a watcher (coalesced,
+  never blocking the engine) when a consumer's checkpoint, the head it saw, or its blocked state changes.
+
+### Changed
+
+- **The ops dashboard's live panels** (overview, checkpoints) read their fragment when the engine moves, not every 2
+  seconds: the page follows the dashboard's `GET /live/catalog`, which relays the backend's catalog live route, and
+  each push fires `changed` on the body (`hx-trigger="changed from:body"`). Reading on a timer was polling
+  (venture-overview hub QUESTIONS CZ item 4; cqrs-skills `cqrs-patterns` rule 11). The `live.mjs` browser probe now
+  checks that nothing is read in five quiet seconds and that a command's move is pushed and read.
+
 ## v0.36.0 — the QUERY method on read routes and their live streams
 
 ### Added
