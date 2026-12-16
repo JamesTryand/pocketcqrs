@@ -123,6 +123,16 @@ Each of these produced a real defect in this project.
   `scope`); a command without one is not checked, and `users` allows self-registration. Declare
   who may send a command in the model; a superuser passes every policy.
 
+## Between systems: subscribe, never read across
+
+A system that needs another system's data subscribes to that system's public events over the carrier and keeps a
+view of its own, filled before the step that needs it. A GET on another system's read route, a query into its store,
+or a command whose answer is awaited is an anti-pattern, even with a contract file between them. A command to
+another system is fine when the carrier delivers it; take its outcome as an event back. Inside one system any part
+may read its own views, and a storeless helper (a period check, an intake) that reads and commands only one system is
+part of it; one that reaches two systems is a system of its own. A call out to an outside system and its answer go
+through the external caller, below. (The cqrs-patterns skill, rule 14, holds the full rule.)
+
 ## Calling a third party
 
 `$http` reaches **event and cron functions, and reactors** — never deciders or projections, and
