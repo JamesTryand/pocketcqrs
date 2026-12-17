@@ -22,6 +22,24 @@
 // section for exactly what's available (list/dismiss reuse the pocketcqrs
 // CLI against this component's local store; retry does not, since that CLI
 // command re-delivers through the JS function runtime, a different tier).
+//
+// Where a rule starts. A rule calls out only for events after its start,
+// recorded in the outbox file the first time New sees the rule: the log's
+// head for a consumer that has never run (so a new caller never replays
+// history into outside calls: an old charge taken again, an old refund made
+// again), the consumer's own checkpoint for one that has (so an upgrade
+// still makes every call it had not made yet, and a rule added beside
+// running ones starts where they are). A rule that means to act on history
+// says Backfill. The start never moves once recorded.
+//
+// When it cannot be done. A rule with GiveUp turns a call that will not be
+// made (the tries spent, the host not allowed, the request unbuildable) into
+// commands for its owner, so the owner's decider records that it was not
+// done instead of waiting on a dead letter. The dead letter is written as
+// well, for the operator. A rule's HandleResponse returning a RetryableError
+// (a 5xx, say) has the call made again after the backoff; a 5xx may mean the
+// call was done, so such a rule sends an idempotency key derived from the
+// event's id.
 package extcaller
 
 import (
@@ -33,6 +51,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jamestryand/pocketcqrs/consumers"
 	"github.com/jamestryand/pocketcqrs/events"
 	"github.com/jamestryand/pocketcqrs/outbound"
 	"github.com/jamestryand/pocketcqrs/outbox"
@@ -65,10 +84,12 @@ type Command struct {
 	CorrelationID string
 }
 
-// RetryableError marks a dispatch failure worth trying again: a conflict
-// (the gateway re-decides against the stream as it then is), maintenance, a
-// timeout or the deployment unreachable. Any other dispatch error (a domain
-// rejection) dead-letters. A Gateway of your own wraps its own the same way.
+// RetryableError marks a failure worth trying again. From a Gateway: a
+// conflict (the gateway re-decides against the stream as it then is),
+// maintenance, a timeout or the deployment unreachable; any other dispatch
+// error (a domain rejection) dead-letters, and a Gateway of your own wraps its
+// own the same way. From a Rule's HandleResponse: the outside system could not
+// do it now (a 5xx, a 429), so the call is made again after the backoff.
 type RetryableError struct{ Err error }
 
 func (e *RetryableError) Error() string { return e.Err.Error() }
@@ -111,10 +132,35 @@ type Rule struct {
 	// BuildRequest turns the causing event into the outbound call to make.
 	BuildRequest func(ev events.Event) (outbound.Request, error)
 	// HandleResponse turns a successful outbound.Response into zero or more
-	// follow-up commands. A non-nil error is treated as a permanent failure
-	// for this event (dead-lettered), same as a BuildRequest or outbound
-	// call failure.
+	// follow-up commands. A RetryableError has the call made again after the
+	// backoff (until the attempts are spent, then GiveUp); any other error is
+	// a permanent failure for this event (dead-lettered).
 	HandleResponse func(ev events.Event, resp *outbound.Response) ([]FollowUp, error)
+	// GiveUp, optional, turns a call that will not be made into commands for
+	// the rule's owner (dispatched like any follow-up, after the dead letter
+	// is written). Nil: only the dead letter. It is not asked when the call
+	// was answered and the answer handled, nor when a follow-up was refused.
+	GiveUp func(ev events.Event, why GiveUpReason) ([]FollowUp, error)
+	// Backfill has a rule first seen by a consumer start at the log's
+	// beginning, so it calls out for every past event it matches. Without
+	// it, a rule starts after the events already in the log (see the
+	// package comment, "Where a rule starts").
+	Backfill bool
+}
+
+// GiveUpReason says why a call will not be made.
+type GiveUpReason struct {
+	// Phase is where it stopped: "building the request", "calling out" or
+	// "handling the response".
+	Phase string
+	// Cause is the last error.
+	Cause error
+	// Attempts is how many calls were tried (0 when none was made).
+	Attempts int
+	// Unknown is true when a call reached, or may have reached, the outside
+	// system (a timeout, a broken connection, a 5xx answer): whether it was
+	// done is not known. False when no call left this process.
+	Unknown bool
 }
 
 // RetryPolicy bounds how many times the worker tries one event's call (and,
@@ -152,8 +198,14 @@ type Config struct {
 	// the upstream deployment's own events.db (see internal/localstore).
 	DeadLetters *events.Store
 	// Outbox holds the work Apply records until the worker has done it: its
-	// own SQLite file, this component's own.
+	// own SQLite file, this component's own. Each rule's start is kept there.
 	Outbox *outbox.Store
+	// Head reports the log's newest position, and Checkpoints this consumer's
+	// position (the engine's checkpoint store, or *events.Store for both):
+	// together they decide where a rule first seen starts. Both are needed
+	// unless every rule says Backfill.
+	Head        consumers.HeadSource
+	Checkpoints consumers.CheckpointStore
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
 	// Retry bounds the outbound call attempts. Zero value means exactly one
@@ -165,8 +217,9 @@ type Config struct {
 
 // Consumer is a consumers.Consumer implementing the external-service-caller.
 type Consumer struct {
-	cfg   Config
-	rules map[string]Rule
+	cfg    Config
+	rules  map[string]Rule
+	starts map[string]int64
 }
 
 // New builds a Consumer from cfg.
@@ -210,7 +263,71 @@ func New(cfg Config) (*Consumer, error) {
 		rules[r.EventType] = r
 	}
 
-	return &Consumer{cfg: cfg, rules: rules}, nil
+	c := &Consumer{cfg: cfg, rules: rules}
+	if err := c.recordStarts(context.Background()); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// recordStarts reads each rule's start, recording it the first time a rule is
+// seen (see the package comment, "Where a rule starts").
+func (c *Consumer) recordStarts(ctx context.Context) error {
+	known, err := c.cfg.Outbox.Starts(ctx, c.Name())
+	if err != nil {
+		return err
+	}
+	c.starts = make(map[string]int64, len(c.rules))
+	fresh := map[string]int64{}
+	var from *int64
+	for evType, r := range c.rules {
+		if pos, ok := known[evType]; ok {
+			c.starts[evType] = pos
+			continue
+		}
+		if r.Backfill {
+			fresh[evType] = 0
+			continue
+		}
+		if from == nil {
+			pos, err := c.firstStart(ctx)
+			if err != nil {
+				return fmt.Errorf("extcaller %s: where the rule for %q starts: %w", c.cfg.Name, evType, err)
+			}
+			from = &pos
+		}
+		fresh[evType] = *from
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	if err := c.cfg.Outbox.RecordStarts(ctx, c.Name(), fresh); err != nil {
+		return err
+	}
+	if known, err = c.cfg.Outbox.Starts(ctx, c.Name()); err != nil { // what stands, if another got there first
+		return err
+	}
+	for evType := range fresh {
+		c.starts[evType] = known[evType]
+		c.cfg.Logger("rule starts", "consumer", c.Name(), "event", evType, "after", known[evType])
+	}
+	return nil
+}
+
+// firstStart is where a rule first seen starts: this consumer's checkpoint if
+// it has run, else the log's head.
+func (c *Consumer) firstStart(ctx context.Context) (int64, error) {
+	if c.cfg.Head == nil || c.cfg.Checkpoints == nil {
+		return 0, errors.New("Config.Head and Config.Checkpoints must be set (or the rule must say Backfill)")
+	}
+	pos, err := c.cfg.Checkpoints.Checkpoint(ctx, c.Name())
+	if err != nil && !errors.Is(err, consumers.ErrNoCheckpoint) {
+		return 0, err
+	}
+	if pos > 0 {
+		return pos, nil
+	}
+	return c.cfg.Head.MaxPosition(ctx)
 }
 
 // Name implements consumers.Consumer: the durable checkpoint key.
@@ -227,6 +344,9 @@ func (c *Consumer) IsEffect() bool { return true }
 func (c *Consumer) Apply(ctx context.Context, ev events.Event) error {
 	if _, ok := c.rules[ev.Type]; !ok {
 		return nil
+	}
+	if ev.Position <= c.starts[ev.Type] {
+		return nil // before the rule's start: history, not a call to make
 	}
 	payload, err := json.Marshal(work{Event: ev})
 	if err != nil {
@@ -245,6 +365,8 @@ type work struct {
 	Next int `json:"next,omitempty"`
 	// Tries counts this phase's tries (the call, then the dispatch).
 	Tries int `json:"tries,omitempty"`
+	// GaveUp: FollowUps are the rule's GiveUp commands, not its answer's.
+	GaveUp bool `json:"gaveUp,omitempty"`
 }
 
 // Worker is the outbox worker that does this consumer's work; run it
@@ -267,35 +389,71 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 		c.deadLetter(ctx, ev, fmt.Errorf("no rule for %s any more", ev.Type))
 		return outbox.Outcome{Done: true}
 	}
+	again := func() outbox.Outcome {
+		payload, _ := json.Marshal(w)
+		return outbox.Outcome{RetryAt: c.cfg.Now().Add(c.cfg.Retry.Backoff), Payload: payload}
+	}
+	// giveUp dead-letters the event, then, when the rule has a GiveUp, goes on
+	// to dispatch its commands as the entry's follow-ups.
+	giveUp := func(why GiveUpReason) (outbox.Outcome, bool) {
+		c.deadLetter(ctx, ev, fmt.Errorf("%s after %d attempt(s): %w", why.Phase, why.Attempts, why.Cause))
+		if rule.GiveUp == nil {
+			return outbox.Outcome{Done: true}, false
+		}
+		follow, err := rule.GiveUp(ev, why)
+		if err != nil {
+			c.cfg.Logger("give-up not built", "consumer", c.Name(), "event", ev.ID, "error", err)
+			return outbox.Outcome{Done: true}, false
+		}
+		w.Called, w.GaveUp, w.FollowUps, w.Next, w.Tries = true, true, follow, 0, 0
+		return outbox.Outcome{}, true
+	}
 	retry := func(cause error, phase string) outbox.Outcome {
 		w.Tries++
 		if w.Tries >= c.cfg.Retry.MaxAttempts {
 			c.deadLetter(ctx, ev, fmt.Errorf("%s after %d attempt(s): %w", phase, w.Tries, cause))
 			return outbox.Outcome{Done: true}
 		}
-		payload, _ := json.Marshal(w)
-		return outbox.Outcome{RetryAt: c.cfg.Now().Add(c.cfg.Retry.Backoff), Payload: payload, Err: cause}
+		out := again()
+		out.Err = cause
+		return out
 	}
 
 	if !w.Called {
+		callFailed := func(cause error, phase string, unknown bool) (outbox.Outcome, bool) {
+			w.Tries++
+			if w.Tries < c.cfg.Retry.MaxAttempts {
+				out := again()
+				out.Err = cause
+				return out, false
+			}
+			return giveUp(GiveUpReason{Phase: phase, Cause: cause, Attempts: w.Tries, Unknown: unknown})
+		}
 		req, err := rule.BuildRequest(ev)
 		if err != nil {
-			c.deadLetter(ctx, ev, fmt.Errorf("building outbound request: %w", err))
-			return outbox.Outcome{Done: true}
-		}
-		resp, err := c.cfg.Outbound.Do(ctx, req)
-		if err != nil {
+			if out, goOn := giveUp(GiveUpReason{Phase: "building the request", Cause: err}); !goOn {
+				return out
+			}
+		} else if resp, err := c.cfg.Outbound.Do(ctx, req); err != nil {
 			if errors.Is(err, outbound.ErrHostNotAllowed) {
-				c.deadLetter(ctx, ev, fmt.Errorf("calling out: %w", err))
+				if out, goOn := giveUp(GiveUpReason{Phase: "calling out", Cause: err}); !goOn {
+					return out
+				}
+			} else if out, goOn := callFailed(err, "calling out", true); !goOn {
+				return out
+			}
+		} else if follow, err := rule.HandleResponse(ev, resp); err != nil {
+			var later *RetryableError
+			if !errors.As(err, &later) {
+				c.deadLetter(ctx, ev, fmt.Errorf("handling response: %w", err))
 				return outbox.Outcome{Done: true}
 			}
-			return retry(err, "calling out")
+			if out, goOn := callFailed(err, "handling the response", true); !goOn {
+				return out
+			}
+		} else {
+			w.FollowUps, w.Called, w.Tries = follow, true, 0
 		}
-		if w.FollowUps, err = rule.HandleResponse(ev, resp); err != nil {
-			c.deadLetter(ctx, ev, fmt.Errorf("handling response: %w", err))
-			return outbox.Outcome{Done: true}
-		}
-		w.Called, w.Tries = true, 0
 	}
 
 	for i := w.Next; i < len(w.FollowUps); i++ {
@@ -305,7 +463,7 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 			ID:                  f.ID,
 			Name:                f.Name,
 			Payload:             f.Payload,
-			IdempotencyKeyParts: []string{c.Name(), ev.ID, strconv.Itoa(i)},
+			IdempotencyKeyParts: c.keyParts(ev, w.GaveUp, i),
 			CausationID:         ev.ID,
 			CorrelationID:       correlationID(ev),
 		}
@@ -327,6 +485,16 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 			"consumer", c.Name(), "event", ev.ID, "command", f.Name, "target", f.Aggregate+"/"+f.ID)
 	}
 	return outbox.Outcome{Done: true}
+}
+
+// keyParts derive a follow-up's idempotency key: the consumer, the event and
+// the follow-up's place, with a give-up's marked so it never shares a key with
+// an answer's follow-up.
+func (c *Consumer) keyParts(ev events.Event, gaveUp bool, i int) []string {
+	if gaveUp {
+		return []string{c.Name(), ev.ID, "give-up", strconv.Itoa(i)}
+	}
+	return []string{c.Name(), ev.ID, strconv.Itoa(i)}
 }
 
 // correlationID inherits the causing event's own correlationId metadata,

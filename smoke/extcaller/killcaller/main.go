@@ -72,6 +72,10 @@ func main() {
 
 	rule := extcaller.Rule{
 		EventType: "TaskCreated",
+		// The test writes its backlog before this caller first runs: acting on
+		// that history is the point, so the rule says so (a new rule otherwise
+		// starts after the events already in the log).
+		Backfill: true,
 		BuildRequest: func(ev events.Event) (outbound.Request, error) {
 			return outbound.Request{Method: "GET", URL: *thirdURL + "/lookup?id=" + url.QueryEscape(ev.AggregateID)}, nil
 		},
@@ -89,6 +93,8 @@ func main() {
 		Outbound:    out,
 		Gateway:     extcaller.NewGatewayClient(*gatewayURL, token, 10*time.Second),
 		DeadLetters: stores.Local,
+		Head:        stores.Source,
+		Checkpoints: stores.Local,
 		Outbox:      box,
 		Retry:       extcaller.RetryPolicy{MaxAttempts: 5, Backoff: 100 * time.Millisecond},
 		Logger:      logger,

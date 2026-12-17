@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS outbox (
 	enqueued   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox (due);
+CREATE TABLE IF NOT EXISTS rule_starts (
+	consumer   TEXT NOT NULL,
+	event_type TEXT NOT NULL,
+	position   INTEGER NOT NULL,
+	PRIMARY KEY (consumer, event_type)
+);
 `
 
 // dueLayout sorts as text in time order (fixed width, UTC).
@@ -202,4 +208,40 @@ func (s *Store) Reschedule(ctx context.Context, id string, payload json.RawMessa
 func (s *Store) Done(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM outbox WHERE id = ?`, id)
 	return err
+}
+
+// Starts reads where each of consumer's rules starts (event type -> the last
+// log position before its start), as RecordStarts left them.
+func (s *Store) Starts(ctx context.Context, consumer string) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT event_type, position FROM rule_starts WHERE consumer = ?`, consumer)
+	if err != nil {
+		return nil, fmt.Errorf("outbox: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var t string
+		var p int64
+		if err := rows.Scan(&t, &p); err != nil {
+			return nil, fmt.Errorf("outbox: %w", err)
+		}
+		out[t] = p
+	}
+	return out, rows.Err()
+}
+
+// RecordStarts records rules' starts, once: a start already recorded stands.
+func (s *Store) RecordStarts(ctx context.Context, consumer string, starts map[string]int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("outbox: %w", err)
+	}
+	defer tx.Rollback()
+	for t, p := range starts {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rule_starts (consumer, event_type, position) VALUES (?, ?, ?)`,
+			consumer, t, p); err != nil {
+			return fmt.Errorf("outbox: record start %s %s: %w", consumer, t, err)
+		}
+	}
+	return tx.Commit()
 }

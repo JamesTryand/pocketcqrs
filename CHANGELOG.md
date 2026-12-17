@@ -3,6 +3,36 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased — the external caller starts at the log's end, gives up to the owner, and retries a 5xx
+
+### Changed
+
+- **A new rule starts after the events already in the log (breaking: `extcaller.Config.Head` and `Config.Checkpoints`
+  are required unless every rule says `Backfill`).** The first time `extcaller.New` sees a rule it records the rule's
+  start in the outbox file: the log's head for a consumer that has never run, the consumer's own checkpoint for one
+  that has (so an upgrade still makes every call it had not made, and a rule added beside running ones starts where
+  they are). Before, a new caller replayed history into outside calls (an old charge taken again, an old refund made
+  again). `Rule.Backfill` opts a rule into the history. `cmd/extcaller` passes its source log and local store.
+  (venture-overview hub LATER, "A new outside-call rule starts at the beginning of the log".)
+
+### Added
+
+- **`Rule.GiveUp`**: a call that will not be made (the attempts spent, the host not allowed, the request
+  unbuildable) becomes commands for the rule's owner, dispatched like any follow-up with their own idempotency keys,
+  after the dead letter is written. `GiveUpReason` says where it stopped, why, how many calls were tried, and whether
+  the outcome is unknown (a call reached, or may have reached, the outside system). Not asked when the answer was
+  handled or a follow-up refused. (Hub LATER, "A page asked for whose page maker cannot be reached stays Asked".)
+- **A `RetryableError` from `HandleResponse`** has the call made again after the backoff (a 5xx, a 429), then
+  `GiveUp` once the attempts are spent. Opt-in per rule: a rule that turns a failure status into its own command
+  keeps doing so. A 5xx may mean the call was done, so such a rule sends an idempotency key derived from the event.
+  (Hub LATER, "retrying a 5xx answer".)
+
+### Known
+
+- The outbox kill smoke test fails about one run in two, on this release and the last: a caller killed while a
+  follow-up's dispatch is in flight resends it on restart and the gateway answers `already-exists` instead of the
+  first answer, so the event dead-letters. Recorded in the hub's LATER.
+
 ## v0.37.0 — the catalog followed live; the dashboard reads only when the engine moves
 
 ### Added

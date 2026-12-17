@@ -131,7 +131,9 @@ or a command whose answer is awaited is an anti-pattern, even with a contract fi
 another system is fine when the carrier delivers it; take its outcome as an event back. Inside one system any part
 may read its own views. A message from outside enters through a doorway that turns it into a command for the system
 owning the fact and decides nothing else; a call out to an outside system is made by the owner's external caller
-(below) from the owner's own event, and its answer comes back as a command. (The cqrs-patterns skill, rule 14, holds the full rule.)
+(below) from the owner's own event, and its answer comes back as a command. A new caller rule starts after the events
+already in the log (`Backfill` opts into history); `GiveUp` turns a call that will not be made into the owner's
+command, so no call ends only in a dead letter. (The cqrs-patterns skill, rule 14, holds the full rule.)
 
 ## Calling a third party
 

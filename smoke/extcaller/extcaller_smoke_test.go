@@ -32,6 +32,9 @@ func echoRule(thirdPartyURL string) extcaller.Rule {
 			return outbound.Request{Method: "GET", URL: thirdPartyURL + "/lookup"}, nil
 		},
 		HandleResponse: func(ev events.Event, resp *outbound.Response) ([]extcaller.FollowUp, error) {
+			if resp.Status >= 500 { // the third party could not do it now: called again after the backoff
+				return nil, &extcaller.RetryableError{Err: fmt.Errorf("answered %d", resp.Status)}
+			}
 			payload, _ := json.Marshal(map[string]string{"title": "echo of " + ev.AggregateID})
 			return []extcaller.FollowUp{{
 				Aggregate: "task",
@@ -89,6 +92,8 @@ func TestBurstRecoversWithinRetryBudget(t *testing.T) {
 		Outbound:    outClient,
 		Gateway:     h.gatewayClient(),
 		DeadLetters: stores.Local,
+		Head:        stores.Source,
+		Checkpoints: stores.Local,
 		Outbox:      openOutbox(t),
 		Retry:       extcaller.RetryPolicy{MaxAttempts: 3, Backoff: 20 * time.Millisecond},
 		Logger:      logger,
@@ -161,6 +166,8 @@ func TestRedeliveryDoesNotDuplicateDispatch(t *testing.T) {
 		Outbound:    outClient,
 		Gateway:     h.gatewayClient(),
 		DeadLetters: stores.Local,
+		Head:        stores.Source,
+		Checkpoints: stores.Local,
 		Outbox:      openOutbox(t),
 		Retry:       extcaller.RetryPolicy{MaxAttempts: 1},
 		Logger:      logger,

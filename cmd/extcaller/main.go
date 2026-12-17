@@ -110,6 +110,8 @@ func run() error {
 		Outbound:    outClient,
 		Gateway:     gwClient,
 		DeadLetters: stores.Local,
+		Head:        stores.Source,
+		Checkpoints: stores.Local,
 		Outbox:      box,
 		Retry:       extcaller.RetryPolicy{MaxAttempts: *retryAttempts, Backoff: *retryBackoff},
 		Logger:      logger,

@@ -53,6 +53,18 @@ call, or a follow-up the gateway answers with a conflict (re-decided on the next
 a timeout, is due again `-retryBackoff` later: a due time, never a pause. `-retryAttempts` tries,
 then a dead letter; a domain rejection dead-letters at once.
 
+**A new rule starts at the log's end.** The first time a rule is seen it starts after the events already in the log
+(for a caller that has never run) or at the caller's checkpoint (for one that has), recorded once in the outbox file,
+so adding a caller never replays history into outside calls. A rule that means to act on history says `Backfill`.
+`Config.Head` and `Config.Checkpoints` say where the log ends and where the caller is; `cmd/extcaller` passes its
+source log and local store.
+
+**The owner hears when a call will not be made.** A rule's `GiveUp` turns the attempts spent, a host not allowed or a
+request that cannot be built into commands for the rule's owner (`GiveUpReason.Unknown` says whether the call may have
+been done), so its decider records the outcome instead of waiting on a dead letter, which is still written for the
+operator. A `HandleResponse` returning `extcaller.RetryableError` (for a 5xx, say) has the call made again after the
+backoff.
+
 `EXTCALLER_GATEWAY_TOKEN` must be set (an environment variable, never a flag). `extcaller.Config.Gateway`
 is a small interface (just the `Dispatch` method), not the concrete HTTP client under
 `internal/gatewayclient` — that package is unreachable from outside this module by Go's own
