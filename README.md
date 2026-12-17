@@ -55,9 +55,10 @@ then a dead letter; a domain rejection dead-letters at once.
 
 **A new rule starts at the log's end.** The first time a rule is seen it starts after the events already in the log
 (for a caller that has never run) or at the caller's checkpoint (for one that has), recorded once in the outbox file,
-so adding a caller never replays history into outside calls. A rule that means to act on history says `Backfill`.
-`Config.Head` and `Config.Checkpoints` say where the log ends and where the caller is; `cmd/extcaller` passes its
-source log and local store.
+so adding a caller never replays history into outside calls. A rule that means to act on history says `Backfill`,
+on a caller of its own that has never run. `Config.Head` and `Config.Checkpoints` (required) say where the log ends
+and where the caller is; Checkpoints must be the store the engine saves to. `cmd/extcaller` passes its source log and
+local store. Once a call is answered, the entry is saved as called before any follow-up goes.
 
 **The owner hears when a call will not be made.** A rule's `GiveUp` turns the attempts spent, a host not allowed or a
 request that cannot be built into commands for the rule's owner (`GiveUpReason.Unknown` says whether the call may have

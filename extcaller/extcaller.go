@@ -30,7 +30,16 @@
 // again), the consumer's own checkpoint for one that has (so an upgrade
 // still makes every call it had not made yet, and a rule added beside
 // running ones starts where they are). A rule that means to act on history
-// says Backfill. The start never moves once recorded.
+// says Backfill, on a consumer of its own that has never run. The start
+// never moves once recorded.
+//
+// Saved before it is sent. Once the call is answered, or given up, the
+// entry's new state (called, its follow-ups) is saved in the outbox before
+// any follow-up is dispatched, so a kill in between never makes the call
+// again or tells the owner both that it was done and that it was not. A kill
+// between the outside call and that save does make the call again: a rule
+// whose call must not happen twice sends the outside system an idempotency
+// key derived from the event's id.
 //
 // When it cannot be done. A rule with GiveUp turns a call that will not be
 // made (the tries spent, the host not allowed, the request unbuildable) into
@@ -141,10 +150,12 @@ type Rule struct {
 	// is written). Nil: only the dead letter. It is not asked when the call
 	// was answered and the answer handled, nor when a follow-up was refused.
 	GiveUp func(ev events.Event, why GiveUpReason) ([]FollowUp, error)
-	// Backfill has a rule first seen by a consumer start at the log's
-	// beginning, so it calls out for every past event it matches. Without
-	// it, a rule starts after the events already in the log (see the
-	// package comment, "Where a rule starts").
+	// Backfill has a rule first seen by a consumer that has never run start
+	// at the log's beginning, so it calls out for every past event it
+	// matches. New refuses it on a consumer that has already run (the engine
+	// never goes back below a checkpoint): give such a rule its own Name.
+	// Without it, a rule starts after the events already in the log (see
+	// the package comment, "Where a rule starts").
 	Backfill bool
 }
 
@@ -202,8 +213,10 @@ type Config struct {
 	Outbox *outbox.Store
 	// Head reports the log's newest position, and Checkpoints this consumer's
 	// position (the engine's checkpoint store, or *events.Store for both):
-	// together they decide where a rule first seen starts. Both are needed
-	// unless every rule says Backfill.
+	// together they decide where a rule first seen starts. Both are
+	// required. Checkpoints must be the store the engine running this
+	// consumer saves to: another reads 0, looks never run, and skips a
+	// backlog.
 	Head        consumers.HeadSource
 	Checkpoints consumers.CheckpointStore
 	// Now is the clock (time.Now when nil).
@@ -238,6 +251,9 @@ func New(cfg Config) (*Consumer, error) {
 	}
 	if cfg.Outbox == nil {
 		return nil, fmt.Errorf("extcaller: Config.Outbox must not be nil")
+	}
+	if cfg.Head == nil || cfg.Checkpoints == nil {
+		return nil, fmt.Errorf("extcaller: Config.Head and Config.Checkpoints must be set (where the log ends and where this consumer is, so a new rule never replays history)")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -286,6 +302,14 @@ func (c *Consumer) recordStarts(ctx context.Context) error {
 			continue
 		}
 		if r.Backfill {
+			ran, err := c.hasRun(ctx)
+			if err != nil {
+				return fmt.Errorf("extcaller %s: where the rule for %q starts: %w", c.cfg.Name, evType, err)
+			}
+			if ran { // the engine never goes back below a checkpoint: start 0 would call nothing
+				return fmt.Errorf("extcaller %s: the rule for %q says Backfill, but this consumer has already run: "+
+					"give the rule a consumer (Config.Name) of its own", c.cfg.Name, evType)
+			}
 			fresh[evType] = 0
 			continue
 		}
@@ -317,17 +341,28 @@ func (c *Consumer) recordStarts(ctx context.Context) error {
 // firstStart is where a rule first seen starts: this consumer's checkpoint if
 // it has run, else the log's head.
 func (c *Consumer) firstStart(ctx context.Context) (int64, error) {
-	if c.cfg.Head == nil || c.cfg.Checkpoints == nil {
-		return 0, errors.New("Config.Head and Config.Checkpoints must be set (or the rule must say Backfill)")
-	}
-	pos, err := c.cfg.Checkpoints.Checkpoint(ctx, c.Name())
-	if err != nil && !errors.Is(err, consumers.ErrNoCheckpoint) {
+	pos, err := c.checkpoint(ctx)
+	if err != nil {
 		return 0, err
 	}
 	if pos > 0 {
 		return pos, nil
 	}
 	return c.cfg.Head.MaxPosition(ctx)
+}
+
+// hasRun reports whether this consumer has a checkpoint past the start.
+func (c *Consumer) hasRun(ctx context.Context) (bool, error) {
+	pos, err := c.checkpoint(ctx)
+	return pos > 0, err
+}
+
+func (c *Consumer) checkpoint(ctx context.Context) (int64, error) {
+	pos, err := c.cfg.Checkpoints.Checkpoint(ctx, c.Name())
+	if errors.Is(err, consumers.ErrNoCheckpoint) {
+		return 0, nil
+	}
+	return pos, err
 }
 
 // Name implements consumers.Consumer: the durable checkpoint key.
@@ -453,6 +488,15 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 			}
 		} else {
 			w.FollowUps, w.Called, w.Tries = follow, true, 0
+		}
+		// saved before any follow-up goes: a kill from here on never calls out again
+		payload, err := json.Marshal(w)
+		if err == nil {
+			err = c.cfg.Outbox.Reschedule(ctx, e.ID, payload, e.Attempts, e.Due, "")
+		}
+		if err != nil {
+			c.cfg.Logger("outbox entry not saved before its follow-ups; tried again", "consumer", c.Name(), "id", e.ID, "error", err)
+			return outbox.Outcome{RetryAt: c.cfg.Now().Add(c.cfg.Retry.Backoff), Payload: payload, Err: err}
 		}
 	}
 

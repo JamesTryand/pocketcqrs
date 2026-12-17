@@ -83,6 +83,12 @@ type Host struct {
 	closers        []io.Closer
 }
 
+// Checkpoints is the store Engine saves consumer positions to (the event
+// store on a writer, a local file on a secondary). An external caller's
+// Config.Checkpoints is this, so a rule first seen starts where the engine
+// really is.
+func (h *Host) Checkpoints() consumers.CheckpointStore { return h.checkpoints }
+
 // AddProjection registers a compiled-in projection on the engine, and makes
 // its collections write-guarded and the projection rebuildable, as the
 // platform's own are.

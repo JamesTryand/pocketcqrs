@@ -395,8 +395,11 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 		}
 		if idemKey != "" {
 			// best-effort: a failed save must not stop the caller getting
-			// its answer, it only means a future retry misses the replay
-			_ = cfg.Idempotency.Save(re.Request.Context(), idemKey, idemHash, http.StatusOK, raw)
+			// its answer, it only means a future retry misses the replay.
+			// Not cancelled with the request: the command is applied, so a
+			// caller gone (killed while waiting) must still find the answer
+			// when it retries with the same key, not have it decided again.
+			_ = cfg.Idempotency.Save(context.WithoutCancel(re.Request.Context()), idemKey, idemHash, http.StatusOK, raw)
 		}
 		return re.Blob(http.StatusOK, "application/json", raw)
 	})

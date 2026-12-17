@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -295,5 +296,69 @@ func TestANotAllowedHostGivesUpAsNotMade(t *testing.T) {
 	}
 	if len(gw.cmds) != 1 || why.Unknown || why.Attempts != 0 {
 		t.Fatalf("commands %+v, why %+v", gw.cmds, why)
+	}
+}
+
+// A Backfill rule on a consumer that has already run is refused: the engine
+// never goes back below its checkpoint, so it would call nothing.
+func TestBackfillOnAConsumerThatRanIsRefused(t *testing.T) {
+	log := logWith(t, "order.Confirmed", 2)
+	if err := log.SaveCheckpoint(context.Background(), "extcall:t", 2); err != nil {
+		t.Fatal(err)
+	}
+	rule := twoFollowUps("example.invalid")
+	rule.Backfill = true
+	_, err := New(Config{Name: "t", Rules: []Rule{rule}, Outbound: newTestOutbound(t, "example.invalid"),
+		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t),
+		Outbox: newTestOutbox(t), Head: log, Checkpoints: log})
+	if err == nil || !strings.Contains(err.Error(), "already run") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// savedGateway checks, at each dispatch, what the outbox holds for the entry.
+type savedGateway struct {
+	box  *outbox.Store
+	seen []work
+}
+
+func (g *savedGateway) Dispatch(ctx context.Context, _ Command) error {
+	ps, err := g.box.Pending(ctx)
+	if err != nil || len(ps) != 1 {
+		return fmt.Errorf("pending %d: %v", len(ps), err)
+	}
+	var w work
+	if err := json.Unmarshal(ps[0].Payload, &w); err != nil {
+		return err
+	}
+	g.seen = append(g.seen, w)
+	return nil
+}
+
+// The answer's follow-ups, and a give-up's, are saved before the first is
+// dispatched: a kill then never calls out again.
+func TestSavedBeforeFollowUpsGo(t *testing.T) {
+	for _, give := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if give {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+		}))
+		host := srv.Listener.Addr().String()
+		box := newTestOutbox(t)
+		gw, why := &savedGateway{box: box}, GiveUpReason{}
+		c, err := New(Config{Name: "t", Rules: []Rule{giveUpRule(host, fiveHundredIsLater, &why)},
+			Outbound: newTestOutbound(t, hostOnly(t, host)), Gateway: gw, DeadLetters: newTestDeadLetters(t),
+			Outbox: box, Head: emptyLog{}, Checkpoints: emptyLog{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyAndRun(t, c, testEvent("order.Confirmed")); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		if len(gw.seen) != 1 || !gw.seen[0].Called || gw.seen[0].GaveUp != give || len(gw.seen[0].FollowUps) != 1 {
+			t.Fatalf("give-up %v: saved %+v", give, gw.seen)
+		}
 	}
 }

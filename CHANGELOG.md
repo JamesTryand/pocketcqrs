@@ -3,16 +3,26 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased — the external caller starts at the log's end, gives up to the owner, and retries a 5xx
+## Unreleased — the external caller starts at the log's end, gives up to the owner, retries a 5xx, and saves before it sends
 
 ### Changed
 
 - **A new rule starts after the events already in the log (breaking: `extcaller.Config.Head` and `Config.Checkpoints`
-  are required unless every rule says `Backfill`).** The first time `extcaller.New` sees a rule it records the rule's
+  are required).** The first time `extcaller.New` sees a rule it records the rule's
   start in the outbox file: the log's head for a consumer that has never run, the consumer's own checkpoint for one
   that has (so an upgrade still makes every call it had not made, and a rule added beside running ones starts where
   they are). Before, a new caller replayed history into outside calls (an old charge taken again, an old refund made
-  again). `Rule.Backfill` opts a rule into the history. `cmd/extcaller` passes its source log and local store.
+  again). `Rule.Backfill` opts a rule into the history, on a consumer of its own that has never run (`New` refuses it on
+  one that has: the engine never goes back below a checkpoint). `cmd/extcaller` passes its source log and local store.
+- **An entry's new state is saved before its follow-ups are dispatched.** Once a call is answered or given up, the
+  outbox entry is saved as called before the first command goes, so a kill in between never calls out again or tells
+  the owner both outcomes. A kill between the call and that save still calls again: a call that must not happen twice
+  sends the outside system a key derived from the event's id.
+- **The gateway saves an Idempotency-Key's answer even when the caller has gone.** The save used the request's
+  context, so a caller killed while waiting cancelled it after the command was applied; its retry was decided again
+  and refused (`already-exists`), and the event dead-lettered. The outbox kill smoke test failed about one run in two
+  this way on v0.37.0. (A backend that dies between the append and the save still loses the answer: the two are not
+  one transaction.)
   (venture-overview hub LATER, "A new outside-call rule starts at the beginning of the log".)
 
 ### Added
@@ -26,12 +36,6 @@ All notable changes to PocketCQRS. Format loosely follows
   `GiveUp` once the attempts are spent. Opt-in per rule: a rule that turns a failure status into its own command
   keeps doing so. A 5xx may mean the call was done, so such a rule sends an idempotency key derived from the event.
   (Hub LATER, "retrying a 5xx answer".)
-
-### Known
-
-- The outbox kill smoke test fails about one run in two, on this release and the last: a caller killed while a
-  follow-up's dispatch is in flight resends it on restart and the gateway answers `already-exists` instead of the
-  first answer, so the event dead-letters. Recorded in the hub's LATER.
 
 ## v0.37.0 — the catalog followed live; the dashboard reads only when the engine moves
 
