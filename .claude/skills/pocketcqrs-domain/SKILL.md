@@ -129,9 +129,9 @@ A system that needs another system's data subscribes to that system's public eve
 view of its own, filled before the step that needs it. A GET on another system's read route, a query into its store,
 or a command whose answer is awaited is an anti-pattern, even with a contract file between them. A command to
 another system is fine when the carrier delivers it; take its outcome as an event back. Inside one system any part
-may read its own views, and a storeless helper (a period check, an intake) that reads and commands only one system is
-part of it; one that reaches two systems is a system of its own. A call out to an outside system and its answer go
-through the external caller, below. (The cqrs-patterns skill, rule 14, holds the full rule.)
+may read its own views. A message from outside enters through a doorway that turns it into a command for the system
+owning the fact and decides nothing else; a call out to an outside system is made by the owner's external caller
+(below) from the owner's own event, and its answer comes back as a command. (The cqrs-patterns skill, rule 14, holds the full rule.)
 
 ## Calling a third party
 
