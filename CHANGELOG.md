@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased — the external caller starts at the log's end, gives up to the owner, retries a 5xx, and saves before it sends; an outcome copies a state or command field (schema 6.4.0)
+## Unreleased — verify checks a scenario's event data and keeps each view event on its own stream; Go leaves an unset field out; the external caller takes its engine, starts at the log's end and gives up to the owner; a keyed command whose answer was lost is answered from the log; an outcome copies a state or command field (schema 6.4.1)
 
 ### Changed
 
