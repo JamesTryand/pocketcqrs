@@ -20,6 +20,11 @@ The schema is also embedded in the importer (`emschema/schema/eventmodeling.sche
 - **Since then** (2026-12-03 and 2026-12-19): the schema copies were replaced by 6.3.0 (a read model's
   `public`) and then by 6.4.0's working copy (eventmodelschema `c0ec3cd`, *"6.4.0: an outcome's set copies a field
   of the state or the command"*, copied before its release), with its new example `examples/outcome-copies.json`.
+- **Since then** (2026-12-19): `v6.4.1` (a scenario says unset with null; three examples say only what can be
+  generated) changed no structure. The release harness's bump moved the schema copies; `examples/outcome-copies.json`,
+  `examples/order-fulfillment.json`, `examples/order-fulfillment-split/registries/events.json`,
+  `examples/state-ownership.json` and the changelog copy are `v6.4.1`'s (`721be44`). `emschema.SchemaVersion` stays
+  6.4.0, what the importer targets, as it stayed 6.2.0 at 6.2.1.
 - **Before that**: `e53fa6a`, *"Schema 4.2.0: public events and commands; the
   coordinating document (architecture 0.1.0)"*, tag `v4.2.0` (tagged
   2026-11-18; on GitHub once the user pushes it). Copied 2026-11-17: the schema

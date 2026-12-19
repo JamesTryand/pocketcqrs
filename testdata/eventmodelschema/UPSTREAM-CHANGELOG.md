@@ -3,6 +3,39 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## 6.4.1 — a scenario says unset with null; three examples say only what can be generated
+
+No structural change: every 6.4.0 document is a 6.4.1 document.
+
+- In a scenario's `then`, an event's `data` names what the event carries; `null` means the field is unset (left out,
+  or null), and a field not named is not stated (`eventRef.data`'s description). A generator that checks scenarios
+  compares the fields named (pocketcqrs v0.38.0 fails a scenario whose data the generated code does not write).
+- `outcome-copies.json` gains `shipped-unlabelled`: a copy of a state field no event set, and of a command field not
+  given, leaves the event's field unset, so every generator's test of the example checks it.
+- `order-fulfillment.json` (both layouts): Shipment Notified, Partner Notification Abandoned, Order Delivered and
+  Delivery Overdue declare the `orderId` their scenarios show them carrying. They declared no fields, so no generator
+  could write it.
+- `state-ownership.json`: the approval scenarios no longer name `approvedBy`'s value. A host stamps the command's actor,
+  which no rule in the document can say.
+
+## 6.4.0 — an outcome's `set` copies a field of the state or the command
+
+An alternative's `set` may give an event field the value of a field of the aggregate's own state, as folded before the
+command (`{"state": "label"}`), or of the command (`{"command": "carrier"}`), as well as a literal. Before, an event
+was filled only from the command's fields of the same name and from literals, so a decision whose event needed something
+the aggregate already held (the offering an entitlement is for, the processor's checkout a record keeps) had to be
+written by hand, and a command field could not appear under another name. Copies only, no expressions; a state field no
+event has set leaves the event field unset. Additive: every 6.3.0 document is a 6.4.0 document. Example:
+`schema/examples/outcome-copies.json`.
+
+## 6.3.0 — a read model anyone may read
+
+A read model may say `"public": true`: anyone, signed in or not, may read every row. Before, a read model that said
+nothing about access was left to a generator's default, and a page meant to be public (a feedback demo's results)
+depended on a default that changed between generator versions (pocketcqrs v0.34.0 made the unsaid case signed-in only).
+Now it is said, so regenerating keeps it. It cannot be combined with `requiredRole` or `selfAccess`, which narrow who
+may read; nothing personal belongs in a public read model. Additive: every 6.2.x document is a 6.3.0 document.
+
 ## 6.2.1 — coordinating document 0.3.1: a message names its sender by its document id
 
 The EventModel schema is unchanged at 6.2.0; `architecture.schema.json` goes to 0.3.1.
