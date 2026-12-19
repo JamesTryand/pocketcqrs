@@ -45,6 +45,12 @@ All notable changes to PocketCQRS. Format loosely follows
   names the copies. The vendored schema is 6.4.0, and `emschema.SchemaVersion` says so (it had stayed at 6.2.0
   through 6.3.0). (Hub QUESTIONS GD1.)
 
+### Fixed
+
+- **Verify no longer warns that a command with declared outcomes "needs an outcome rule written in decide()".**
+  Its outcomes already choose among its events; only a command that may record several events and declares no
+  outcomes leaves a rule to write. (Hub LATER, the payments scratch model's six false warnings.)
+
 ## v0.37.0 — the catalog followed live; the dashboard reads only when the engine moves
 
 ### Added

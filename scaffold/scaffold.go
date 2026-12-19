@@ -643,7 +643,10 @@ func (d Domain) Warnings() []string {
 					e.Name, c.Name))
 			}
 		}
-		if len(c.Events) > 1 {
+		// declared outcomes choose among the events (the generated code
+		// writes them, as it does for JS below), so only a command without
+		// them leaves a rule to write
+		if len(c.Events) > 1 && len(c.Outcomes) == 0 {
 			names := make([]string, 0, len(c.Events))
 			for _, e := range c.Events {
 				names = append(names, e.Name)

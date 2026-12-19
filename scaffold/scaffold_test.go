@@ -213,6 +213,28 @@ func TestMultiEventCommandIsRunnableAndCounted(t *testing.T) {
 	}
 }
 
+// TestDeclaredOutcomesNeedNoRule: a command whose declared outcomes choose
+// among its events has no rule left to write, so it is not warned about
+// (hub LATER, the payments scratch model's six false warnings).
+func TestDeclaredOutcomesNeedNoRule(t *testing.T) {
+	d := Domain{
+		Aggregate: "payment",
+		Commands: []Command{{
+			Name:   "AttemptPayment",
+			Events: []Event{{Name: "PaymentAccepted", NoFields: true}, {Name: "PaymentRefused", NoFields: true}},
+			Outcomes: []Outcome{
+				{Events: []string{"PaymentRefused"}, ByHand: true},
+				{Events: []string{"PaymentAccepted"}},
+			},
+		}},
+	}
+	for _, w := range d.Warnings() {
+		if strings.Contains(w, "outcome rule") {
+			t.Errorf("declared outcomes choose the event; no rule is owed: %v", w)
+		}
+	}
+}
+
 // TestUnspecifiedPayloadIsWarned: "carries nothing" and "nobody said what it
 // carries" must not look alike. An explicit NoFields is what tells them
 // apart, and the difference is reported.
