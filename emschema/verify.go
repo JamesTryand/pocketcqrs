@@ -908,6 +908,70 @@ func idAttributeField(rm ReadModel) string {
 	return ""
 }
 
+// givenStream is a given event's own stream: the value in its data of its
+// aggregate's id field (the field an event of that aggregate, or one of its
+// commands, marks idAttribute). A projection keyed by stream is then checked
+// against the streams its events really have, so a read model that needs a
+// rowKeyField and lacks one fails. Before v0.38.0 an event's stream was the
+// read model's own key, which made stream and row key always equal and hid
+// that. Where the model names no id field, or the data does not carry it,
+// the read model's key stands in, as before (rowKey).
+func (v *verifier) givenStream(eventID string, data json.RawMessage, idField, fallback string) string {
+	if f := v.aggregateIDField(eventID); f != "" {
+		if s := rowKey(f, data, ""); s != "" {
+			return s
+		}
+	}
+	return rowKey(idField, data, fallback)
+}
+
+// aggregateIDField is the field naming an event's stream: the event's own
+// idAttribute field, else one an event or a command of the same aggregate
+// marks (an aggregate's later events often leave the mark off).
+func (v *verifier) aggregateIDField(eventID string) string {
+	ev, ok := v.doc.Events[eventID]
+	if !ok {
+		return ""
+	}
+	for _, f := range ev.Fields {
+		if f.IDAttribute {
+			return f.Name
+		}
+	}
+	if ev.Aggregate == "" {
+		return ""
+	}
+	ids := make([]string, 0, len(v.doc.Events))
+	for id := range v.doc.Events {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if e := v.doc.Events[id]; e.Aggregate == ev.Aggregate {
+			for _, f := range e.Fields {
+				if f.IDAttribute {
+					return f.Name
+				}
+			}
+		}
+	}
+	cmds := make([]string, 0, len(v.doc.Commands))
+	for id := range v.doc.Commands {
+		cmds = append(cmds, id)
+	}
+	sort.Strings(cmds)
+	for _, id := range cmds {
+		if c := v.doc.Commands[id]; c.Aggregate == ev.Aggregate {
+			for _, f := range c.Fields {
+				if f.IDAttribute {
+					return f.Name
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // rowKey resolves one given event's row key for one target projection: if
 // the event's own payload names that read model's own id field, use that
 // value (lets two given events about two different entities land on two
@@ -932,9 +996,8 @@ func rowKey(idField string, data json.RawMessage, fallback string) string {
 }
 
 // buildFixture folds a scenario's given events into event fixtures for ONE
-// target projection, resolving each event's own AggregateID from that
-// projection's read model's own id field where present (see rowKey) instead
-// of one id shared by the whole scenario.
+// target projection, each event on its own stream (see givenStream) rather
+// than one id shared by the whole scenario.
 func (v *verifier) buildFixture(given []EventRef, idField, fallback string) []events.Event {
 	fixture := make([]events.Event, 0, len(given))
 	for i, g := range given {
@@ -944,7 +1007,7 @@ func (v *verifier) buildFixture(given []EventRef, idField, fallback string) []ev
 		}
 		fixture = append(fixture, events.Event{
 			Position: int64(i + 1), ID: fmt.Sprintf("scenario-%d", i+1),
-			Aggregate: v.doc.Events[g.EventID].Aggregate, AggregateID: rowKey(idField, data, fallback),
+			Aggregate: v.doc.Events[g.EventID].Aggregate, AggregateID: v.givenStream(g.EventID, data, idField, fallback),
 			Sequence: int64(i + 1), Type: v.eventType(g.EventID), Data: data,
 			Created: "1970-01-01 00:00:00.000Z",
 		})

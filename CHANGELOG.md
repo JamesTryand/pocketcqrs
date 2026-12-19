@@ -7,6 +7,14 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Changed
 
+- **A view scenario's given events each keep their own stream (breaking for a read model that passed only because of
+  it).** A given event's stream is its aggregate's id field in its data (an event's own `idAttribute` field, else one an
+  event or command of the same aggregate marks); before, it was the read model's own key, so stream and row key were
+  always equal and a read model keyed by stream, that needed a `rowKeyField`, passed. A read model names the field its
+  rows are keyed by with `rowKeyField` (both targets key by it); without one, rows are keyed by the stream on both, and
+  verify now fails a scenario that expects otherwise. Every model in the estate verified the same before and after.
+  (Hub NEEDS, "pocketcqrs's Go projections key every row by its stream"; LATER, "a Go read model keyed by the field it
+  names".)
 - **Verify fails a scenario whose example data the generated code does not write (breaking for a model that passed
   with a note).** Each field a scenario's event names must equal what the code wrote; a field named `null` must be unset
   (left out, or null); a field it does not name is not compared. Before, only the event types were the assertion and
