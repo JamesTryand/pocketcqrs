@@ -20,7 +20,10 @@ func TestViewScenarioEventsKeepTheirOwnStream(t *testing.T) {
 	if body == grantRoundDoc || strings.Contains(body, "rowKeyField") {
 		t.Fatal("the document was not changed as the test needs")
 	}
-	if r := verifyDoc(t, body)["two-awards"]; r.Passed {
+	js := verifyDoc(t, body)
+	if r, ok := js["two-awards"]; !ok {
+		t.Fatalf("JS: the scenario two-awards was not run (%d results)", len(js))
+	} else if r.Passed {
 		t.Errorf("JS: a read model keyed by stream must not pass a scenario with two awards on one stream: %s", r.Detail)
 	}
 	doc, err := Load(writeDoc(t, body))
@@ -31,7 +34,32 @@ func TestViewScenarioEventsKeepTheirOwnStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := goVerify(t, doc, mapped, "")["two-awards"]; r.Passed {
+	goRes := goVerify(t, doc, mapped, "")
+	if r, ok := goRes["two-awards"]; !ok {
+		t.Fatalf("Go: the scenario two-awards was not run (%d results)", len(goRes))
+	} else if r.Passed {
 		t.Errorf("Go: a read model keyed by stream must not pass a scenario with two awards on one stream: %s", r.Detail)
+	}
+}
+
+// The control: with its rowKeyField the same document passes on Go, where the
+// round's stream and each award's row key differ in every given event.
+func TestGoKeysRowsByRowKeyField(t *testing.T) {
+	doc, err := Load(writeDoc(t, grantRoundDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := Map(doc, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := goVerify(t, doc, mapped, "")
+	if len(results) != 2 {
+		t.Fatalf("want 2 scenarios, got %d", len(results))
+	}
+	for id, r := range results {
+		if !r.Passed {
+			t.Errorf("%s: %s", id, r.Detail)
+		}
 	}
 }
