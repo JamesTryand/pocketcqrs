@@ -9,7 +9,7 @@ All notable changes to PocketCQRS. Format loosely follows
 
 - **v0.38.0's entry below corrected after its tag**: it said the vendored schema was 6.4.0 and called differing
   example data a note, where the release vendors 6.4.1 and fails a scenario on it; "every model in the estate" now
-  names the 36 documents checked. `docs/schema.md` likewise (schema 6.4.1; Go leaves a state field no event has set
+  names the documents checked and the two releases compared. `docs/schema.md` likewise (schema 6.4.1; Go leaves a state field no event has set
   out of its event).
 
 ## v0.38.0 — verify checks a scenario's event data and keeps each view event on its own stream; Go leaves an unset field out; the external caller takes its engine, starts at the log's end and gives up to the owner; a keyed command whose answer was lost is answered from the log; an outcome copies a state or command field (schema 6.4.1)
@@ -21,16 +21,17 @@ All notable changes to PocketCQRS. Format loosely follows
   event or command of the same aggregate marks); before, it was the read model's own key, so stream and row key were
   always equal and a read model keyed by stream, that needed a `rowKeyField`, passed. A read model names the field its
   rows are keyed by with `rowKeyField` (both targets key by it); without one, rows are keyed by the stream on both, and
-  verify now fails a scenario that expects otherwise. The 36 model documents checked (21 also on the Go target)
-  verified the same before and after.
+  verify now fails a scenario that expects otherwise. Every model document checked verifies the same on v0.37.0 and
+  v0.38.0 (36 on JS, 21 also on Go; the two using schema 6.4.0's copies only on v0.38.0, as v0.37.0 cannot read them).
   (Hub NEEDS, "pocketcqrs's Go projections key every row by its stream"; LATER, "a Go read model keyed by the field it
   names".)
 - **Verify fails a scenario whose example data the generated code does not write (breaking for a model that passed
   with a note).** Each field a scenario's event names must equal what the code wrote; a field named `null` must be unset
   (left out, or null); a field it does not name is not compared. Before, only the event types were the assertion and
   differing data was a note, so a model missing an outcome's copy still passed (the payments scratch model with all 66
-  copies removed: 85 of 85, with 31 notes). The 36 model documents checked (21 also on the Go target) verified the
-  same before and after, save eventmodelschema's own examples, fixed in 6.4.1. A build that grepped for the note can drop the grep. (Hub LATER, "a
+  copies removed: 85 of 85, with 31 notes). Every model document checked verifies the same on v0.37.0 and v0.38.0
+  (36 on JS, 21 also on Go; none drew a "differs" note on v0.37.0), save eventmodelschema 6.4.0's own examples, fixed
+  in 6.4.1. A build that grepped for the note can drop the grep. (Hub LATER, "a
   command scenario whose event data differs fails verify".)
 - **A field nobody gave stays out of a Go event, as on JS (breaking for code that reads a Go event's data as a map,
   or expects a zero value).** A command field left out, an outcome's copy of a state field no event has set, and a copy
