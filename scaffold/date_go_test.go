@@ -38,7 +38,7 @@ func TestDays(t *testing.T) {
 		` + "`" + `{"bookingId":"b1","day":"2026-09-16"}` + "`" + `:                  ` + "`" + `{"bookingId":"b1","day":"2026-09-16"}` + "`" + `,
 		` + "`" + `{"bookingId":"b1","day":"2026-09-16T10:30:00Z"}` + "`" + `:        ` + "`" + `{"bookingId":"b1","day":"2026-09-16T10:30:00Z"}` + "`" + `,
 		` + "`" + `{"bookingId":"b1","day":"2026-09-16 10:30:00.000Z"}` + "`" + `:    ` + "`" + `{"bookingId":"b1","day":"2026-09-16T10:30:00Z"}` + "`" + `,
-		` + "`" + `{"bookingId":"b1"}` + "`" + `:                                    ` + "`" + `{"bookingId":"b1","day":null}` + "`" + `,
+		` + "`" + `{"bookingId":"b1"}` + "`" + `:                                    ` + "`" + `{"bookingId":"b1"}` + "`" + `, // left out, it stays out (was null before schema 6.4.0's unset stays unset)
 	} {
 		evs, err := d.Decide(decider.Command{Name: "Move", Payload: json.RawMessage(in)}, s)
 		if err != nil {

@@ -358,6 +358,26 @@ func goOutcomeEvent(b *strings.Builder, v string, e Event, set map[string]any, f
 		return
 	}
 	fmt.Fprintf(b, "\t\t\t\t%sBytes, err := json.Marshal(%sData)\n\t\t\t\tif err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", v, v)
+	// a field nobody gave stays out (schema 6.4.0): a literal is always
+	// given; a state copy when an event set the field; a command copy, and
+	// every other field, when the command gave it
+	fmt.Fprintf(b, "\t\t\t\tif %sBytes, err = unsetKeep(%sBytes, func(k string) bool {\n", v, v)
+	if len(names) > 0 {
+		b.WriteString("\t\t\t\t\tswitch k {\n")
+		for _, k := range names {
+			ref, ok := set[k].(SetRef)
+			switch {
+			case !ok:
+				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn true\n", k)
+			case ref.Side == "state":
+				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn s.Known[%q] != nil\n", k, ref.Field)
+			default:
+				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn unsetGiven(cmd.Payload)[%q]\n", k, ref.Field)
+			}
+		}
+		b.WriteString("\t\t\t\t\t}\n")
+	}
+	b.WriteString("\t\t\t\t\treturn unsetGiven(cmd.Payload)[k]\n\t\t\t\t}); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
 	fmt.Fprintf(b, "\t\t\t\t%s := events.NewEvent{Type: %s, Data: %sBytes}\n", v, e.Name, v)
 }
 

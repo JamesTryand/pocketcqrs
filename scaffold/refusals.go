@@ -51,6 +51,27 @@ var numericOps = map[string]bool{"lessThan": true, "atMost": true, "greaterThan"
 
 // hasRefusals reports whether any rule reads the aggregate's state or the
 // command: a refuseWhen rule or a declared outcome condition.
+// keepsKnown: the Go state keeps Known, the event fields as folded, for the
+// refusal and outcome rules and for an outcome's copy of a state field, whose
+// event leaves the field out when no event set it (schema 6.4.0).
+func (d Domain) keepsKnown() bool {
+	if d.hasRefusals() {
+		return true
+	}
+	for _, c := range d.Commands {
+		for _, o := range c.Outcomes {
+			for _, fields := range o.Set {
+				for _, v := range fields {
+					if ref, ok := v.(SetRef); ok && ref.Side == "state" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (d Domain) hasRefusals() bool {
 	for _, c := range d.Commands {
 		if len(c.Refusals) > 0 || len(c.outcomeConditions()) > 0 {

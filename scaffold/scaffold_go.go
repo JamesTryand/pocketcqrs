@@ -415,7 +415,7 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 	b.WriteString("// and test this against real history before relying on it.\n")
 	b.WriteString("type State struct {\n")
 	b.WriteString("\tExists bool\n")
-	if d.hasRefusals() {
+	if d.keepsKnown() {
 		b.WriteString("\t// Known is every event field as folded, for the refuseWhen rules: a field\n")
 		b.WriteString("\t// no event has set is absent, which a typed zero value can't say.\n")
 		b.WriteString("\tKnown map[string]any `json:\"-\"`\n")
@@ -512,6 +512,8 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 			b.WriteString("\t\t\t\t}\n")
 			b.WriteString("\t\t\t\tif err := json.Unmarshal(cmd.Payload, &payload); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
 			b.WriteString("\t\t\t\tdata, err := json.Marshal(payload)\n\t\t\t\tif err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
+			// a field the command did not give stays out (schema 6.4.0)
+			b.WriteString("\t\t\t\tgiven := unsetGiven(cmd.Payload)\n\t\t\t\tif data, err = unsetKeep(data, func(k string) bool { return given[k] }); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
 			fmt.Fprintf(&b, "\t\t\t\treturn []events.NewEvent{{Type: %s, Data: data}}, nil\n", e.Name)
 		}
 	}
@@ -538,7 +540,7 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 			}
 		}
 		fmt.Fprintf(&b, "\t\t\tcase %s:\n", name)
-		if d.hasRefusals() {
+		if d.keepsKnown() {
 			b.WriteString("\t\t\t\ts.Known = refusalFold(s.Known, ev.Data)\n")
 		}
 		if len(ef) == 0 {
@@ -551,8 +553,11 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 		}
 		b.WriteString("\t\t\t\t}\n")
 		b.WriteString("\t\t\t\tif err := json.Unmarshal(ev.Data, &data); err != nil {\n\t\t\t\t\treturn s, err\n\t\t\t\t}\n")
+		// a field the event leaves out keeps its folded value, as the JS
+		// fold (Object.assign) does
+		b.WriteString("\t\t\t\tgiven := unsetGiven(ev.Data)\n")
 		for _, f := range ef {
-			fmt.Fprintf(&b, "\t\t\t\ts.%s = data.%s\n", ExportName(f.Name), ExportName(f.Name))
+			fmt.Fprintf(&b, "\t\t\t\tif given[%q] {\n\t\t\t\t\ts.%s = data.%s\n\t\t\t\t}\n", f.Name, ExportName(f.Name), ExportName(f.Name))
 		}
 		fmt.Fprintf(&b, "\t\t\t\ts.Exists = %s\n", existsAfter)
 	}
@@ -560,9 +565,10 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 	b.WriteString("\t\t\treturn s, nil\n")
 	b.WriteString("\t\t},\n")
 	b.WriteString("\t}\n}\n")
-	if d.hasRefusals() {
+	if d.keepsKnown() {
 		b.WriteString(goRefusalHelpers)
 	}
+	b.WriteString(goUnsetHelpers)
 	if hasPII {
 		d.writeProtectorGo(&b, fields, eventHasPII)
 	}
@@ -1564,3 +1570,37 @@ func lowerFirst(s string) string {
 	r[0] = unicode.ToLower(r[0])
 	return string(r)
 }
+
+// goUnsetHelpers: a field nobody gave stays out of an event, on the Go target
+// as on the JS one (schema 6.4.0: unset stays unset). Given empty, it is kept.
+const goUnsetHelpers = `
+// unsetGiven is the fields a payload gives a value: not left out, not null.
+func unsetGiven(raw json.RawMessage) map[string]bool {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	given := make(map[string]bool, len(fields))
+	for k, v := range fields {
+		given[k] = string(v) != "null"
+	}
+	return given
+}
+
+// unsetKeep drops from an event's data each field nobody gave.
+func unsetKeep(data []byte, given func(field string) bool) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	dropped := false
+	for k := range fields {
+		if !given(k) {
+			delete(fields, k)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return data, nil
+	}
+	return json.Marshal(fields)
+}
+`

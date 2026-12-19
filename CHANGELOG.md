@@ -7,6 +7,13 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Changed
 
+- **A field nobody gave stays out of a Go event, as on JS (breaking for code that reads a Go event's data as a map,
+  or expects a zero value).** A command field left out, an outcome's copy of a state field no event has set, and a copy
+  of a command field not given are no longer written as their zero value (a date as `null`); given empty, a value is
+  kept. A Go fold now leaves a field the event does not carry as it was, as the JS fold (`Object.assign`) does; before,
+  it reset it to zero. Events already stored carry every field, so they fold as before. An event that carries personal
+  data still writes every declared field: its payload is typed for encryption (hub NEEDS). (Hub NEEDS, "writes a
+  missing optional field as its zero value"; LATER, the Go generator omits an absent optional field.)
 - **A new rule starts after the events already in the log (breaking: `extcaller.Config.Head` and `Config.Checkpoints`
   are required).** The first time `extcaller.New` sees a rule it records the rule's
   start in the outbox file: the log's head for a consumer that has never run, the consumer's own checkpoint for one
