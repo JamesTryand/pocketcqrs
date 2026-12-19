@@ -621,13 +621,12 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 		res.Detail = fmt.Sprintf("expected [%s], got [%s]", strings.Join(want, ", "), strings.Join(got, ", "))
 		return
 	}
-	// The EVENT TYPES are the assertion. Example data is reported but does
-	// not fail the scenario, because the source schema is explicit that
-	// nothing cross-checks a scenario's `data` against the declared fields
-	// of the event it names — the two are allowed to diverge, and a document
-	// that is correct by its own rules must not fail here. The divergence is
-	// still worth naming: it is usually the generated decider not yet doing
-	// what the model describes, which is exactly what an author needs told.
+	// The event types, then the example data: each field a scenario's event
+	// names must equal what the generated code wrote, a field named null must
+	// be unset (left out, or null), and a field it does not name is not
+	// compared. A scenario whose data the code does not write fails: the
+	// model says something the system would not do (before v0.38.0 this was
+	// only a note, so a model missing a copy still passed).
 	res.Passed = true
 	res.Detail = fmt.Sprintf("would append %s", strings.Join(got, ", "))
 	if len(got) == 0 {
@@ -654,6 +653,7 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 		}
 	}
 	if len(notes) > 0 {
+		res.Passed = false
 		res.Detail += " — but the example data differs: " + strings.Join(notes, "; ") +
 			". The generated decider fills the fields the EVENT declares from the command payload's fields " +
 			"of the same name and from its outcome's set (a literal, or a copy of a state or command field, schema 6.4.0); " +
@@ -1411,6 +1411,13 @@ func objectDiff(want, actual json.RawMessage, row bool) string {
 	for _, k := range keys {
 		got, present := a[scaffold.SanitizeName(k)]
 		if row && (got == nil && w[k] == false || sameInstant(w[k], got)) {
+			continue
+		}
+		if w[k] == nil {
+			// named null: the field must be unset, left out or null
+			if present && got != nil {
+				diffs = append(diffs, fmt.Sprintf("%s = %v, expected unset", k, got))
+			}
 			continue
 		}
 		if !present {

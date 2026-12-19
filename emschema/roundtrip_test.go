@@ -347,21 +347,17 @@ func TestVerifyRunsScenarios(t *testing.T) {
 		byID[r.ScenarioID] = r
 	}
 
-	// The happy path must actually pass: given nothing, PlaceOrder appends
-	// OrderPlaced. If this fails the generated decider does not do what the
-	// document says, which is the whole point of running these.
+	// The happy path appends the right event, but its example data says
+	// OrderPlaced carries customerId, which the event does not declare, so
+	// the generated decider never writes it: since v0.38.0 that fails the
+	// scenario (before, it passed with a note), because the model says
+	// something the system would not do.
 	happy := byID["place-order-happy-path"]
-	if !happy.Passed {
-		t.Errorf("the happy-path scenario should pass against the generated code: %s", happy.Detail)
+	if happy.Passed {
+		t.Errorf("a scenario whose example data the code does not write must fail: %s", happy.Detail)
 	}
-	// ...and it reports the data divergence without failing on it. The
-	// document's example says OrderPlaced carries orderId and customerId;
-	// the event DECLARES orderId, customerEmail and items, and the generated
-	// decider copies only declared fields from the command payload. The
-	// source schema says outright that scenario data is not cross-checked
-	// against declared fields, so this must be a note, not a failure.
-	if !strings.Contains(happy.Detail, "example data differs") {
-		t.Errorf("the data divergence should be reported: %s", happy.Detail)
+	if !strings.Contains(happy.Detail, "would append OrderPlaced") || !strings.Contains(happy.Detail, "example data differs") {
+		t.Errorf("the failure should name the event appended and the data that differs: %s", happy.Detail)
 	}
 
 	// ...and one that exercises a rejection is meaningful only because a

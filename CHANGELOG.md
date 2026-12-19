@@ -7,6 +7,13 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Changed
 
+- **Verify fails a scenario whose example data the generated code does not write (breaking for a model that passed
+  with a note).** Each field a scenario's event names must equal what the code wrote; a field named `null` must be unset
+  (left out, or null); a field it does not name is not compared. Before, only the event types were the assertion and
+  differing data was a note, so a model missing an outcome's copy still passed (the payments scratch model with all 66
+  copies removed: 85 of 85, with 31 notes). Every model in the estate verified the same before and after, save
+  eventmodelschema's own examples, fixed in 6.4.1. A build that grepped for the note can drop the grep. (Hub LATER, "a
+  command scenario whose event data differs fails verify".)
 - **A field nobody gave stays out of a Go event, as on JS (breaking for code that reads a Go event's data as a map,
   or expects a zero value).** A command field left out, an outcome's copy of a state field no event has set, and a copy
   of a command field not given are no longer written as their zero value (a date as `null`); given empty, a value is

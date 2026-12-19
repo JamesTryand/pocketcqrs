@@ -107,8 +107,8 @@ func TestSetCopiesRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	goRes := goVerify(t, doc, mapped, "")
-	if len(js) != 3 || len(goRes) != 3 {
-		t.Fatalf("want 3 scenarios on each target, got %d and %d", len(js), len(goRes))
+	if len(js) != 4 || len(goRes) != 4 {
+		t.Fatalf("want 4 scenarios on each target, got %d and %d", len(js), len(goRes))
 	}
 	for _, r := range js {
 		if !r.Passed || r.Hand || strings.Contains(r.Detail, "differs") {
