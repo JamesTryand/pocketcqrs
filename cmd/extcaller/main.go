@@ -104,14 +104,14 @@ func run() error {
 
 	gwClient := extcaller.NewGatewayClient(*gatewayURL, token, *gatewayTimeout)
 
+	engine := stores.Engine(logger)
 	consumer, err := extcaller.New(extcaller.Config{
 		Name:        *name,
 		Rules:       rules(),
 		Outbound:    outClient,
 		Gateway:     gwClient,
 		DeadLetters: stores.Local,
-		Head:        stores.Source,
-		Checkpoints: stores.Local,
+		Engine:      engine,
 		Outbox:      box,
 		Retry:       extcaller.RetryPolicy{MaxAttempts: *retryAttempts, Backoff: *retryBackoff},
 		Logger:      logger,
@@ -120,7 +120,6 @@ func run() error {
 		return err
 	}
 
-	engine := stores.Engine(logger)
 	engine.Register(consumer)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

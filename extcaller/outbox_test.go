@@ -84,7 +84,7 @@ func TestApplyOnlyEnqueues(t *testing.T) {
 	host := srv.Listener.Addr().String()
 	box := newTestOutbox(t)
 	c, err := New(Config{Name: "t", Rules: []Rule{twoFollowUps(host)}, Outbound: newTestOutbound(t, hostOnly(t, host)),
-		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t), Outbox: box, Head: emptyLog{}, Checkpoints: emptyLog{}})
+		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t), Outbox: box, Engine: emptyEngine()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAFailedCallIsRetriedByDueTime(t *testing.T) {
 	box := newTestOutbox(t)
 	dead := newTestDeadLetters(t)
 	c, err := New(Config{Name: "t", Rules: []Rule{twoFollowUps(host)}, Outbound: newTestOutbound(t, hostOnly(t, host)),
-		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: dead, Outbox: box, Head: emptyLog{}, Checkpoints: emptyLog{},
+		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: dead, Outbox: box, Engine: emptyEngine(),
 		Retry: RetryPolicy{MaxAttempts: 3, Backoff: time.Minute}, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestAConflictIsDispatchedAgain(t *testing.T) {
 	box := newTestOutbox(t)
 	dead := newTestDeadLetters(t)
 	c, err := New(Config{Name: "t", Rules: []Rule{twoFollowUps(host)}, Outbound: newTestOutbound(t, hostOnly(t, host)),
-		Gateway: NewGatewayClient(gsrv.URL, "tok", time.Second), DeadLetters: dead, Outbox: box, Head: emptyLog{}, Checkpoints: emptyLog{},
+		Gateway: NewGatewayClient(gsrv.URL, "tok", time.Second), DeadLetters: dead, Outbox: box, Engine: emptyEngine(),
 		Retry: RetryPolicy{MaxAttempts: 3, Backoff: time.Second}, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestARejectionDeadLetters(t *testing.T) {
 	box := newTestOutbox(t)
 	dead := newTestDeadLetters(t)
 	c, err := New(Config{Name: "t", Rules: []Rule{twoFollowUps(host)}, Outbound: newTestOutbound(t, hostOnly(t, host)),
-		Gateway: NewGatewayClient(gsrv.URL, "tok", time.Second), DeadLetters: dead, Outbox: box, Head: emptyLog{}, Checkpoints: emptyLog{},
+		Gateway: NewGatewayClient(gsrv.URL, "tok", time.Second), DeadLetters: dead, Outbox: box, Engine: emptyEngine(),
 		Retry: RetryPolicy{MaxAttempts: 3, Backoff: time.Second}})
 	if err != nil {
 		t.Fatal(err)

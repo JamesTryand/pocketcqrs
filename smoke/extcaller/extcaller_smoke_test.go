@@ -86,14 +86,14 @@ func TestBurstRecoversWithinRetryBudget(t *testing.T) {
 	}
 
 	logger := func(msg string, args ...any) { t.Logf("%s %v", msg, args) }
+	engine := stores.Engine(logger)
 	consumer, err := extcaller.New(extcaller.Config{
 		Name:        "smoke-burst",
 		Rules:       []extcaller.Rule{echoRule(third.URL)},
 		Outbound:    outClient,
 		Gateway:     h.gatewayClient(),
 		DeadLetters: stores.Local,
-		Head:        stores.Source,
-		Checkpoints: stores.Local,
+		Engine:      engine,
 		Outbox:      openOutbox(t),
 		Retry:       extcaller.RetryPolicy{MaxAttempts: 3, Backoff: 20 * time.Millisecond},
 		Logger:      logger,
@@ -102,7 +102,6 @@ func TestBurstRecoversWithinRetryBudget(t *testing.T) {
 		t.Fatalf("extcaller.New: %v", err)
 	}
 
-	engine := stores.Engine(logger)
 	engine.Register(consumer)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -160,14 +159,14 @@ func TestRedeliveryDoesNotDuplicateDispatch(t *testing.T) {
 	}
 
 	logger := func(msg string, args ...any) { t.Logf("%s %v", msg, args) }
+	engine := stores.Engine(logger)
 	consumer, err := extcaller.New(extcaller.Config{
 		Name:        "smoke-redelivery",
 		Rules:       []extcaller.Rule{echoRule(third.URL)},
 		Outbound:    outClient,
 		Gateway:     h.gatewayClient(),
 		DeadLetters: stores.Local,
-		Head:        stores.Source,
-		Checkpoints: stores.Local,
+		Engine:      engine,
 		Outbox:      openOutbox(t),
 		Retry:       extcaller.RetryPolicy{MaxAttempts: 1},
 		Logger:      logger,

@@ -522,6 +522,17 @@ func (e *Engine) Checkpoint(ctx context.Context, name string) (int64, error) {
 	return e.position(ctx, store, name)
 }
 
+// Head is the newest committed position of the engine's source: where a
+// consumer that has never run and must not replay history starts (see
+// extcaller). A source that cannot report it (no HeadSource) is an error.
+func (e *Engine) Head(ctx context.Context) (int64, error) {
+	hs, ok := e.source.(HeadSource)
+	if !ok {
+		return 0, errors.New("consumers: the engine's source does not report its head (no HeadSource)")
+	}
+	return hs.MaxPosition(ctx)
+}
+
 // position reads name's position from store, or from the engine's own
 // store when store has none yet (ErrNoCheckpoint).
 func (e *Engine) position(ctx context.Context, store CheckpointStore, name string) (int64, error) {

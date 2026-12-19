@@ -87,14 +87,14 @@ func main() {
 			return []extcaller.FollowUp{{Aggregate: "task", ID: "echo-" + ev.AggregateID, Name: "CreateTask", Payload: payload}}, nil
 		},
 	}
+	engine := stores.Engine(logger)
 	consumer, err := extcaller.New(extcaller.Config{
 		Name:        "kill",
 		Rules:       []extcaller.Rule{rule},
 		Outbound:    out,
 		Gateway:     extcaller.NewGatewayClient(*gatewayURL, token, 10*time.Second),
 		DeadLetters: stores.Local,
-		Head:        stores.Source,
-		Checkpoints: stores.Local,
+		Engine:      engine,
 		Outbox:      box,
 		Retry:       extcaller.RetryPolicy{MaxAttempts: 5, Backoff: 100 * time.Millisecond},
 		Logger:      logger,
@@ -102,7 +102,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	engine := stores.Engine(logger)
 	engine.Register(consumer)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

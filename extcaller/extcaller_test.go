@@ -69,8 +69,7 @@ func TestApply_UnmatchedEventType_NoOp(t *testing.T) {
 		Gateway:     NewGatewayClient("http://unused.invalid", "tok", time.Second),
 		DeadLetters: newTestDeadLetters(t),
 		Outbox:      newTestOutbox(t),
-		Head:        emptyLog{},
-		Checkpoints: emptyLog{},
+		Engine:      emptyEngine(),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -132,8 +131,7 @@ func TestApply_SuccessDispatchesFollowUp(t *testing.T) {
 		Gateway:     NewGatewayClient(gw.URL, "tok", time.Second),
 		DeadLetters: newTestDeadLetters(t),
 		Outbox:      newTestOutbox(t),
-		Head:        emptyLog{},
-		Checkpoints: emptyLog{},
+		Engine:      emptyEngine(),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -179,8 +177,7 @@ func TestApply_InheritsCorrelationIdFromCausingEvent(t *testing.T) {
 		Gateway:     NewGatewayClient(gw.URL, "tok", time.Second),
 		DeadLetters: newTestDeadLetters(t),
 		Outbox:      newTestOutbox(t),
-		Head:        emptyLog{},
-		Checkpoints: emptyLog{},
+		Engine:      emptyEngine(),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -230,8 +227,7 @@ func TestApply_OutboundFailureExhaustsRetriesAndDeadLetters(t *testing.T) {
 		Gateway:     NewGatewayClient("http://unused.invalid", "tok", time.Second),
 		DeadLetters: deadLetters,
 		Outbox:      newTestOutbox(t),
-		Head:        emptyLog{},
-		Checkpoints: emptyLog{},
+		Engine:      emptyEngine(),
 		Retry:       RetryPolicy{MaxAttempts: 1, Backoff: time.Millisecond},
 	})
 	if err != nil {
@@ -281,8 +277,7 @@ func TestApply_HostNotAllowed_DeadLetters(t *testing.T) {
 		Gateway:     NewGatewayClient("http://unused.invalid", "tok", time.Second),
 		DeadLetters: deadLetters,
 		Outbox:      newTestOutbox(t),
-		Head:        emptyLog{},
-		Checkpoints: emptyLog{},
+		Engine:      emptyEngine(),
 		Retry:       RetryPolicy{MaxAttempts: 1, Backoff: time.Millisecond},
 	})
 	if err != nil {

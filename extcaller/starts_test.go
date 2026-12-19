@@ -30,6 +30,14 @@ func (emptyLog) Checkpoint(context.Context, string) (int64, error) { return 0, n
 func (emptyLog) SaveCheckpoint(context.Context, string, int64) error {
 	return nil
 }
+func (emptyLog) Poll(context.Context, int64, int) ([]events.Event, error) { return nil, nil }
+func (emptyLog) Subscribe(func(events.Event))                             {}
+
+// emptyEngine is an engine over emptyLog, the engine a consumer under test
+// is built with when the log does not matter.
+func emptyEngine() *consumers.Engine {
+	return consumers.NewEngineWithCheckpoints(emptyLog{}, emptyLog{}, nil)
+}
 
 // a real log, with n events of type evType already in it
 func logWith(t *testing.T, evType string, n int) *events.Store {
@@ -65,13 +73,13 @@ func callerOn(t *testing.T, log *events.Store, b *outboxStore, backfill bool) (*
 			return outbound.Request{Method: "GET", URL: "http://example.invalid/x"}, nil
 		},
 		HandleResponse: func(events.Event, *outbound.Response) ([]FollowUp, error) { return nil, nil }}
+	e := consumers.NewEngine(log, nil)
 	c, err := New(Config{Name: "t", Rules: []Rule{rule}, Outbound: newTestOutbound(t, "example.invalid"),
 		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t),
-		Outbox: b.s, Head: log, Checkpoints: log})
+		Outbox: b.s, Engine: e})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := consumers.NewEngine(log, nil)
 	e.Register(c)
 	return c, e
 }
@@ -156,15 +164,27 @@ func TestABackfillRuleActsOnHistory(t *testing.T) {
 	}
 }
 
-// Without the log's head the caller refuses to start, never replaying from 0.
+// Without the engine, or with one whose log cannot say where it ends, the
+// caller refuses to start, never replaying from 0.
 func TestNoHeadIsRefused(t *testing.T) {
-	_, err := New(Config{Name: "t", Rules: []Rule{twoFollowUps("example.invalid")}, Outbound: newTestOutbound(t, "example.invalid"),
-		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t),
-		Outbox: newTestOutbox(t)})
-	if err == nil || !strings.Contains(err.Error(), "Config.Head") {
-		t.Fatalf("got %v", err)
+	cfg := func(e *consumers.Engine) Config {
+		return Config{Name: "t", Rules: []Rule{twoFollowUps("example.invalid")}, Outbound: newTestOutbound(t, "example.invalid"),
+			Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t),
+			Outbox: newTestOutbox(t), Engine: e}
+	}
+	if _, err := New(cfg(nil)); err == nil || !strings.Contains(err.Error(), "Config.Engine") {
+		t.Fatalf("no engine: got %v", err)
+	}
+	if _, err := New(cfg(consumers.NewEngineWithCheckpoints(headless{}, emptyLog{}, nil))); err == nil || !strings.Contains(err.Error(), "head") {
+		t.Fatalf("an engine whose log has no head: got %v", err)
 	}
 }
+
+// headless is a log that cannot say where it ends.
+type headless struct{}
+
+func (headless) Poll(context.Context, int64, int) ([]events.Event, error) { return nil, nil }
+func (headless) Subscribe(func(events.Event))                             {}
 
 // gateway records the commands it is given.
 type gateway struct {
@@ -218,7 +238,7 @@ func TestSpentTriesGiveUpToTheOwner(t *testing.T) {
 	gw, dead, why := &gateway{}, newTestDeadLetters(t), GiveUpReason{}
 	c, err := New(Config{Name: "t", Rules: []Rule{giveUpRule(host, fiveHundredIsLater, &why)},
 		Outbound: newTestOutbound(t, hostOnly(t, host)), Gateway: gw, DeadLetters: dead, Outbox: newTestOutbox(t),
-		Head: emptyLog{}, Checkpoints: emptyLog{}, Retry: RetryPolicy{MaxAttempts: 2, Backoff: time.Minute},
+		Engine: emptyEngine(), Retry: RetryPolicy{MaxAttempts: 2, Backoff: time.Minute},
 		Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +284,7 @@ func TestARetryableAnswerIsCalledAgain(t *testing.T) {
 	gw, why := &gateway{}, GiveUpReason{}
 	c, err := New(Config{Name: "t", Rules: []Rule{giveUpRule(host, fiveHundredIsLater, &why)},
 		Outbound: newTestOutbound(t, hostOnly(t, host)), Gateway: gw, DeadLetters: newTestDeadLetters(t),
-		Outbox: newTestOutbox(t), Head: emptyLog{}, Checkpoints: emptyLog{},
+		Outbox: newTestOutbox(t), Engine: emptyEngine(),
 		Retry: RetryPolicy{MaxAttempts: 3, Backoff: time.Minute}, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +307,7 @@ func TestANotAllowedHostGivesUpAsNotMade(t *testing.T) {
 	gw, why := &gateway{}, GiveUpReason{}
 	c, err := New(Config{Name: "t", Rules: []Rule{giveUpRule("elsewhere.invalid", fiveHundredIsLater, &why)},
 		Outbound: newTestOutbound(t, "example.invalid"), Gateway: gw, DeadLetters: newTestDeadLetters(t),
-		Outbox: newTestOutbox(t), Head: emptyLog{}, Checkpoints: emptyLog{}})
+		Outbox: newTestOutbox(t), Engine: emptyEngine()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +330,7 @@ func TestBackfillOnAConsumerThatRanIsRefused(t *testing.T) {
 	rule.Backfill = true
 	_, err := New(Config{Name: "t", Rules: []Rule{rule}, Outbound: newTestOutbound(t, "example.invalid"),
 		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t),
-		Outbox: newTestOutbox(t), Head: log, Checkpoints: log})
+		Outbox: newTestOutbox(t), Engine: consumers.NewEngine(log, nil)})
 	if err == nil || !strings.Contains(err.Error(), "already run") {
 		t.Fatalf("got %v", err)
 	}
@@ -349,7 +369,7 @@ func TestSavedBeforeFollowUpsGo(t *testing.T) {
 		gw, why := &savedGateway{box: box}, GiveUpReason{}
 		c, err := New(Config{Name: "t", Rules: []Rule{giveUpRule(host, fiveHundredIsLater, &why)},
 			Outbound: newTestOutbound(t, hostOnly(t, host)), Gateway: gw, DeadLetters: newTestDeadLetters(t),
-			Outbox: box, Head: emptyLog{}, Checkpoints: emptyLog{}})
+			Outbox: box, Engine: emptyEngine()})
 		if err != nil {
 			t.Fatal(err)
 		}

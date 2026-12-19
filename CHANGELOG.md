@@ -29,13 +29,15 @@ All notable changes to PocketCQRS. Format loosely follows
   it reset it to zero. Events already stored carry every field, so they fold as before. An event that carries personal
   data still writes every declared field: its payload is typed for encryption (hub NEEDS). (Hub NEEDS, "writes a
   missing optional field as its zero value"; LATER, the Go generator omits an absent optional field.)
-- **A new rule starts after the events already in the log (breaking: `extcaller.Config.Head` and `Config.Checkpoints`
-  are required).** The first time `extcaller.New` sees a rule it records the rule's
+- **A new rule starts after the events already in the log (breaking: `extcaller.Config.Engine` is
+  required).** The first time `extcaller.New` sees a rule it records the rule's
   start in the outbox file: the log's head for a consumer that has never run, the consumer's own checkpoint for one
   that has (so an upgrade still makes every call it had not made, and a rule added beside running ones starts where
   they are). Before, a new caller replayed history into outside calls (an old charge taken again, an old refund made
   again). `Rule.Backfill` opts a rule into the history, on a consumer of its own that has never run (`New` refuses it on
-  one that has: the engine never goes back below a checkpoint). `cmd/extcaller` passes its source log and local store.
+  one that has: the engine never goes back below a checkpoint). Where the log ends and where the consumer is are read
+  from `Config.Engine`, the engine it is registered with (new `consumers.Engine.Head`), so a store the engine does not
+  save to, which would read 0 and skip a backlog, cannot be passed. `cmd/extcaller` builds its engine first.
 - **An entry's new state is saved before its follow-ups are dispatched.** Once a call is answered or given up, the
   outbox entry is saved as called before the first command goes, so a kill in between never calls out again or tells
   the owner both outcomes. A kill between the call and that save still calls again: a call that must not happen twice

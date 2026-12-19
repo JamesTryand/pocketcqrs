@@ -211,14 +211,14 @@ type Config struct {
 	// Outbox holds the work Apply records until the worker has done it: its
 	// own SQLite file, this component's own. Each rule's start is kept there.
 	Outbox *outbox.Store
-	// Head reports the log's newest position, and Checkpoints this consumer's
-	// position (the engine's checkpoint store, or *events.Store for both):
-	// together they decide where a rule first seen starts. Both are
-	// required. Checkpoints must be the store the engine running this
-	// consumer saves to: another reads 0, looks never run, and skips a
-	// backlog.
-	Head        consumers.HeadSource
-	Checkpoints consumers.CheckpointStore
+	// Engine is the engine this consumer is registered with. Where its log
+	// ends (Engine.Head) and where this consumer is (Engine.Checkpoint, from
+	// the store the engine saves to) decide where a rule first seen starts.
+	// Required: build the consumer with it, then Register the consumer on
+	// it. (Before v0.38.0 a store was passed, and any store was taken: one
+	// the engine did not save to read 0, looked never run, and skipped a
+	// backlog.)
+	Engine *consumers.Engine
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
 	// Retry bounds the outbound call attempts. Zero value means exactly one
@@ -252,8 +252,8 @@ func New(cfg Config) (*Consumer, error) {
 	if cfg.Outbox == nil {
 		return nil, fmt.Errorf("extcaller: Config.Outbox must not be nil")
 	}
-	if cfg.Head == nil || cfg.Checkpoints == nil {
-		return nil, fmt.Errorf("extcaller: Config.Head and Config.Checkpoints must be set (where the log ends and where this consumer is, so a new rule never replays history)")
+	if cfg.Engine == nil {
+		return nil, fmt.Errorf("extcaller: Config.Engine must be set (the engine this consumer is registered with: where the log ends and where this consumer is, so a new rule never replays history)")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -348,7 +348,7 @@ func (c *Consumer) firstStart(ctx context.Context) (int64, error) {
 	if pos > 0 {
 		return pos, nil
 	}
-	return c.cfg.Head.MaxPosition(ctx)
+	return c.cfg.Engine.Head(ctx)
 }
 
 // hasRun reports whether this consumer has a checkpoint past the start.
@@ -358,7 +358,7 @@ func (c *Consumer) hasRun(ctx context.Context) (bool, error) {
 }
 
 func (c *Consumer) checkpoint(ctx context.Context) (int64, error) {
-	pos, err := c.cfg.Checkpoints.Checkpoint(ctx, c.Name())
+	pos, err := c.cfg.Engine.Checkpoint(ctx, c.Name())
 	if errors.Is(err, consumers.ErrNoCheckpoint) {
 		return 0, nil
 	}
