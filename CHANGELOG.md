@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased — the external caller starts at the log's end, gives up to the owner, retries a 5xx, and saves before it sends
+## Unreleased — the external caller starts at the log's end, gives up to the owner, retries a 5xx, and saves before it sends; an outcome copies a state or command field (schema 6.4.0)
 
 ### Changed
 
@@ -36,6 +36,14 @@ All notable changes to PocketCQRS. Format loosely follows
   `GiveUp` once the attempts are spent. Opt-in per rule: a rule that turns a failure status into its own command
   keeps doing so. A 5xx may mean the call was done, so such a rule sends an idempotency key derived from the event.
   (Hub LATER, "retrying a 5xx answer".)
+- **An outcome's `set` may copy a field (schema 6.4.0).** Besides a literal, a `set` value may be
+  `{"state": name}`, the aggregate's field as folded before the command, or `{"command": name}`, the command's
+  field under the event's own name for it. Both generated deciders copy it (JS from `state`/`command.payload`,
+  Go from the typed `State` and the payload), so a value the stream already holds reaches an event without a
+  hand-written hook. The import refuses a copy of a field the aggregate's events or the command do not carry, of
+  another type than the event field, or of personal data at either end. Verify's note on differing example data
+  names the copies. The vendored schema is 6.4.0, and `emschema.SchemaVersion` says so (it had stayed at 6.2.0
+  through 6.3.0). (Hub QUESTIONS GD1.)
 
 ## v0.37.0 — the catalog followed live; the dashboard reads only when the engine moves
 

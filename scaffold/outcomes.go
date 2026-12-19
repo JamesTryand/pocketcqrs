@@ -19,12 +19,25 @@ type Outcome struct {
 	// ByHand: the condition is a hand-written hook (when: "hand").
 	ByHand bool `json:"byHand,omitempty"`
 	// Set fixes field values on this alternative's events: event -> field
-	// -> literal.
+	// -> a literal, or (schema 6.4.0) a SetRef copying a field of the
+	// aggregate's state or of the command.
 	Set map[string]map[string]any `json:"set,omitempty"`
 	// Repeated events occur zero or more times, one per item a hand-written
 	// hook returns, in their place in Events (schema 3.13.0).
 	Repeated []string `json:"repeated,omitempty"`
 }
+
+// SetRef is a set value that copies (schema 6.4.0): the value of Field in
+// the aggregate's state as folded before the command (Side "state") or in
+// the command (Side "command"). A state field no event has set leaves the
+// event field unset. Copies only: no expressions.
+type SetRef struct {
+	Side  string
+	Field string
+}
+
+// MarshalJSON writes the schema's form, {"state": name} or {"command": name}.
+func (r SetRef) MarshalJSON() ([]byte, error) { return json.Marshal(map[string]string{r.Side: r.Field}) }
 
 // OutcomeHook is the hand-written condition of command c's outcome i.
 func OutcomeHook(c Command, i int) string { return fmt.Sprintf("%sOutcome%d", c.Name, i) }
@@ -74,8 +87,77 @@ func (d Domain) checkOutcomes(add func(string, ...any)) {
 			if o.ByHand && len(o.When) > 0 {
 				add("command %q outcome %d is both declared and hand-written", c.Name, i)
 			}
+			d.checkSetRefs(add, c, i, o)
 		}
 	}
+}
+
+// checkSetRefs: a copy (schema 6.4.0) names a field the aggregate's events
+// carry (state) or the command carries (command), of the event field's
+// type, and neither end is personal data.
+func (d Domain) checkSetRefs(add func(string, ...any), c Command, i int, o Outcome) {
+	byName := map[string]Event{}
+	for _, e := range c.Events {
+		byName[e.Name] = e
+	}
+	events := make([]string, 0, len(o.Set))
+	for e := range o.Set {
+		events = append(events, e)
+	}
+	sort.Strings(events)
+	for _, e := range events {
+		names := make([]string, 0, len(o.Set[e]))
+		for f := range o.Set[e] {
+			names = append(names, f)
+		}
+		sort.Strings(names)
+		for _, f := range names {
+			ref, ok := o.Set[e][f].(SetRef)
+			if !ok {
+				continue
+			}
+			target, _ := fieldOf(byName[e].Fields, f)
+			var source Field
+			var found bool
+			if ref.Side == "state" {
+				source, found = d.stateField(ref.Field)
+			} else {
+				source, found = fieldOf(c.Fields, ref.Field)
+			}
+			switch {
+			case ref.Side != "state" && ref.Side != "command":
+				add("command %q outcome %d: set copies %q of event %q from %q, which is neither state nor command", c.Name, i, f, e, ref.Side)
+			case !found && ref.Side == "state":
+				add("command %q outcome %d: set copies %q of event %q from state field %q, which no event of aggregate %q carries", c.Name, i, f, e, ref.Field, d.Aggregate)
+			case !found:
+				add("command %q outcome %d: set copies %q of event %q from command field %q, which the command does not carry", c.Name, i, f, e, ref.Field)
+			case source.PII || target.PII:
+				add("command %q outcome %d: set copies personal data (%s %q to %q of event %q); a model never holds personal data", c.Name, i, ref.Side, ref.Field, f, e)
+			case source.Type != target.Type:
+				add("command %q outcome %d: set copies %s field %q (%s) into %q of event %q (%s)", c.Name, i, ref.Side, ref.Field, source.Type, f, e, target.Type)
+			}
+		}
+	}
+}
+
+// stateField is the field named name on any event of the aggregate: what its
+// state folds.
+func (d Domain) stateField(name string) (Field, bool) {
+	for _, e := range d.allEvents() {
+		if f, ok := fieldOf(e.Fields, name); ok {
+			return f, true
+		}
+	}
+	return Field{}, false
+}
+
+func fieldOf(fields []Field, name string) (Field, bool) {
+	for _, f := range fields {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return Field{}, false
 }
 
 func (c Command) outcomeConditions() []Refusal {
@@ -122,12 +204,33 @@ func jsOutcomeEvents(c Command, i int, o Outcome) string {
 		}
 		data := payloadLiteral(byName[name].Fields)
 		if set := o.Set[name]; len(set) > 0 {
-			fixed, _ := json.Marshal(set)
-			data = "Object.assign(" + data + ", " + string(fixed) + ")"
+			data = "Object.assign(" + data + ", " + jsSetLiteral(set) + ")"
 		}
 		parts = append(parts, fmt.Sprintf("{ type: '%s', data: %s }", name, data))
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// jsSetLiteral is an outcome's set values as a JS object literal: a literal
+// as itself, a copy (schema 6.4.0) as the state's or the command's field,
+// which JSON leaves out when it is unset.
+func jsSetLiteral(set map[string]any) string {
+	names := make([]string, 0, len(set))
+	for k := range set {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	parts := make([]string, len(names))
+	for i, k := range names {
+		key, _ := json.Marshal(k)
+		if ref, ok := set[k].(SetRef); ok {
+			parts[i] = string(key) + ": " + jsRefusalField(ref.Side, ref.Field)
+			continue
+		}
+		lit, _ := json.Marshal(set[k])
+		parts[i] = string(key) + ": " + string(lit)
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
 // writeJSOutcomes emits a command's alternatives, in order, after its
@@ -234,8 +337,21 @@ func goOutcomeEvent(b *strings.Builder, v string, e Event, set map[string]any, f
 		names = append(names, k)
 	}
 	sort.Strings(names)
-	for _, k := range names {
-		fmt.Fprintf(b, "\t\t\t\t%sData.%s = %s\n", v, ExportName(k), goLiteral(set[k]))
+	for j, k := range names {
+		ref, ok := set[k].(SetRef)
+		switch {
+		case !ok:
+			fmt.Fprintf(b, "\t\t\t\t%sData.%s = %s\n", v, ExportName(k), goLiteral(set[k]))
+		case ref.Side == "state":
+			// the state as folded before the command (schema 6.4.0)
+			fmt.Fprintf(b, "\t\t\t\t%sData.%s = s.%s\n", v, ExportName(k), ExportName(ref.Field))
+		default:
+			// the command's field, under the event's name for it (schema 6.4.0)
+			target, _ := fieldOf(e.Fields, k)
+			fmt.Fprintf(b, "\t\t\t\tvar %sCopy%d struct {\n\t\t\t\t\tV %s `json:%q`\n\t\t\t\t}\n", v, j, fieldGoType(k, target.Type), ref.Field)
+			fmt.Fprintf(b, "\t\t\t\tif err := json.Unmarshal(cmd.Payload, &%sCopy%d); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", v, j)
+			fmt.Fprintf(b, "\t\t\t\t%sData.%s = %sCopy%d.V\n", v, ExportName(k), v, j)
+		}
 	}
 	if personal {
 		fmt.Fprintf(b, "\t\t\t\t%s := events.NewEvent{Type: %s, Payload: &%sData}\n", v, e.Name, v)

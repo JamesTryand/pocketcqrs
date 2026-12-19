@@ -179,6 +179,15 @@ fields. `set` fixes field values on an alternative's events. Several
 alternatives with no `when` at all say what may happen but not which, and are
 refused.
 
+A `set` value is a literal, or (6.4.0) a copy: `{"state": "label"}` is the
+aggregate's `label` as folded before the command, `{"command": "carrier"}` the
+command's `carrier`, put under the event's own name for it. Copies only, no
+expressions. The import refuses a copy of a field the aggregate's events (or the
+command) do not carry, of another type than the event field, or of personal data
+at either end. A state field no event has set is left out of a JS event; the Go
+event carries its zero value, as for a field the command lacks. Without copies,
+a value the state holds needed a hand-written hook to reach an event.
+
 `when: "hand"` and `repeated` events are **hand-written hooks**: the JS decider
 names them (`//@hand`, `//@hooks`, see the directives reference) and loads them
 from `<aggregate>.hand.js`; the Go decider calls functions you write in
@@ -524,8 +533,10 @@ lower-camel convention (`Order` → `order`).
 
 ## Schema version
 
-This project reads **schema 6.2.0** documents, and an export declares it.
-6.2.0 is additive: a scenario accepted with nothing recorded (above); a
+This project reads **schema 6.4.0** documents, and an export declares it.
+6.4.0 is additive: an outcome's `set` may copy a field of the state or the
+command (Outcomes, above). 6.3.0 is additive: a read model's `public`
+(above). 6.2.0 is additive: a scenario accepted with nothing recorded (above); a
 document's `expects`, what its system relies on from others (by each one's
 document id, with the events and only the fields it uses), read and
 generating nothing, since an expected event is never this system's own; and a

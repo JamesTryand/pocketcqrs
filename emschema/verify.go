@@ -655,8 +655,9 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 	}
 	if len(notes) > 0 {
 		res.Detail += " — but the example data differs: " + strings.Join(notes, "; ") +
-			". The generated decider copies only the fields the EVENT declares, from the command payload " +
-			"of the same name; anything else is a rule to write."
+			". The generated decider fills the fields the EVENT declares from the command payload's fields " +
+			"of the same name and from its outcome's set (a literal, or a copy of a state or command field, schema 6.4.0); " +
+			"anything else is a rule to write."
 	}
 }
 

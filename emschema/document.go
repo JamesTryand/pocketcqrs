@@ -806,7 +806,16 @@ type Hotspot struct {
 // system relies on from others, is read and generates nothing; a public
 // event's marker may list the fields it publishes, which its edge tables then
 // publish, and an edge may read only those.
-const SchemaVersion = "6.2.0"
+//
+// 6.3.0 (additive: a read model's public, readable without a sign-in) was
+// vendored on 2026-12-03; this mark stayed at 6.2.0 until 6.4.0.
+//
+// 6.4.0 (additive) was vendored on 2026-12-19: an outcome's set value may copy
+// a field of the aggregate's state ({"state": name}, as folded before the
+// command) or of the command ({"command": name}), besides a literal. The
+// generated deciders copy it; the import checks the field exists with the
+// event field's type, and refuses personal data at either end.
+const SchemaVersion = "6.4.0"
 
 // Slice patterns and scenario kinds, as the v2 schema defines them.
 const (

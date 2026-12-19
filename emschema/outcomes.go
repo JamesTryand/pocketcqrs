@@ -136,6 +136,21 @@ func (m *mapper) mapOutcomes(s Slice, eventIDs []string, events []scaffold.Event
 						m.rep.errorf("%s: set names field %q, which event %q does not carry", where(i), name, id)
 						continue
 					}
+					if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+						// 6.4.0: a copy of a field of the aggregate's state or of the command;
+						// that it exists, with this field's type, is checked by the generator
+						// (scaffold Domain.Validate), as a condition's fields are
+						ref, err := setRef(raw)
+						switch {
+						case err != nil:
+							m.rep.errorf("%s: set gives field %q of event %q %s: %v", where(i), name, id, string(raw), err)
+						case field.PII:
+							m.rep.errorf("%s: set copies into personal-data field %q of event %q; a model never holds personal data", where(i), name, id)
+						default:
+							values[field.Name] = ref
+						}
+						continue
+					}
 					var lit any
 					_ = json.Unmarshal(raw, &lit)
 					typ := map[string]string{"string": "text", "float64": "number", "bool": "bool"}[fmt.Sprintf("%T", lit)]
@@ -154,6 +169,27 @@ func (m *mapper) mapOutcomes(s Slice, eventIDs []string, events []scaffold.Event
 		out = append(out, built)
 	}
 	return out
+}
+
+// setRef reads a set value's object form (schema 6.4.0): {"state": name}
+// or {"command": name}, exactly one, strictly.
+func setRef(raw json.RawMessage) (scaffold.SetRef, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var v struct {
+		State   string `json:"state"`
+		Command string `json:"command"`
+	}
+	if err := dec.Decode(&v); err != nil {
+		return scaffold.SetRef{}, err
+	}
+	switch {
+	case v.State != "" && v.Command == "":
+		return scaffold.SetRef{Side: "state", Field: scaffold.SanitizeName(v.State)}, nil
+	case v.Command != "" && v.State == "":
+		return scaffold.SetRef{Side: "command", Field: scaffold.SanitizeName(v.Command)}, nil
+	}
+	return scaffold.SetRef{}, fmt.Errorf("a copy names exactly one of state and command")
 }
 
 // outcomeGroups reads when's {all: [conditions]} groups, strictly: a key a
