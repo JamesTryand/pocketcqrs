@@ -22,7 +22,8 @@ All notable changes to PocketCQRS. Format loosely follows
   always equal and a read model keyed by stream, that needed a `rowKeyField`, passed. A read model names the field its
   rows are keyed by with `rowKeyField` (both targets key by it); without one, rows are keyed by the stream on both, and
   verify now fails a scenario that expects otherwise. Every model document checked verifies the same on v0.37.0 and
-  v0.38.0 (36 on JS, 21 also on Go; the two using schema 6.4.0's copies only on v0.38.0, as v0.37.0 cannot read them).
+  v0.38.0 (23 documents with scenarios on JS, 21 of them on Go too; the two using schema 6.4.0's copies only on
+  v0.38.0, as v0.37.0 cannot read them).
   (Hub NEEDS, "pocketcqrs's Go projections key every row by its stream"; LATER, "a Go read model keyed by the field it
   names".)
 - **Verify fails a scenario whose example data the generated code does not write (breaking for a model that passed
@@ -30,7 +31,7 @@ All notable changes to PocketCQRS. Format loosely follows
   (left out, or null); a field it does not name is not compared. Before, only the event types were the assertion and
   differing data was a note, so a model missing an outcome's copy still passed (the payments scratch model with all 66
   copies removed: 85 of 85, with 31 notes). Every model document checked verifies the same on v0.37.0 and v0.38.0
-  (36 on JS, 21 also on Go; none drew a "differs" note on v0.37.0), save eventmodelschema 6.4.0's own examples, fixed
+  (23 documents with scenarios on JS, 21 of them on Go too; none drew a "differs" note on v0.37.0), save eventmodelschema 6.4.0's own examples, fixed
   in 6.4.1. A build that grepped for the note can drop the grep. (Hub LATER, "a
   command scenario whose event data differs fails verify".)
 - **A field nobody gave stays out of a Go event, as on JS (breaking for code that reads a Go event's data as a map,
