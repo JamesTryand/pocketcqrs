@@ -55,6 +55,7 @@ type probe struct {
 	path     string
 	registry *decider.Registry
 	idem     *idempotency.Store
+	idemPath string
 
 	mode    string // events.ModeMaintenance turns maintenance on
 	modeErr error  // the mode read fails
@@ -74,7 +75,8 @@ func newProbe(t *testing.T, anonymous bool) *probe {
 	}
 	t.Cleanup(func() { store.Close() })
 	p.store = store
-	idem, err := idempotency.Open(filepath.Join(t.TempDir(), "idempotency.db"))
+	p.idemPath = filepath.Join(t.TempDir(), "idempotency.db")
+	idem, err := idempotency.Open(p.idemPath)
 	if err != nil {
 		t.Fatal(err)
 	}

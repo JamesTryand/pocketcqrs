@@ -321,6 +321,13 @@ func (r *Registry) HandleWithMeta(ctx context.Context, aggregate, id string, cmd
 	return r.store.Append(ctx, aggregate, id, expectedSequence, newEvents)
 }
 
+// EventsWithIdempotencyID is what one keyed request appended to a stream
+// (see events.Store.EventsWithIdempotencyID): the command gateway's answer
+// to a retry whose saved answer was lost.
+func (r *Registry) EventsWithIdempotencyID(ctx context.Context, aggregate, id, idempotencyID string) ([]events.Event, error) {
+	return r.store.EventsWithIdempotencyID(ctx, aggregate, id, idempotencyID)
+}
+
 // StreamLoader loads a stream. *events.Store satisfies it (the ordinary
 // case, via HandleWithMeta); a caller controlling its own append — the
 // batching writer, deciding several commands before committing any of them

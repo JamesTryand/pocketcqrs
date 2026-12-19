@@ -76,6 +76,14 @@ is replayed: a `409` applied nothing, so the retry is decided again, and a
 *different* request is a `422` rather than being silently replayed or silently
 applied twice.
 
+**The log answers when the saved answer was lost.** Every event a keyed request
+appends carries, in its `metadata`, `idempotencyId`: a hash of the key and the
+request (never the key itself), written in the append's own transaction. If the
+node died between the append and saving the answer, or the save failed, the
+retry finds those events and gets the first `200` verbatim all the same. A
+request that appended nothing leaves nothing to find and is decided again.
+Saved answers are pruned after 7 days; an answer found in the log is not.
+
 Generate the key **client-side**. Only a caller that generates its own key can
 send the same one when it retries, which is the entire mechanism; a
 server-minted key would differ on every attempt and deduplicate nothing.

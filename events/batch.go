@@ -216,6 +216,29 @@ func (s *Store) CommandApplied(ctx context.Context, aggregate, aggregateID, comm
 	return true, nil
 }
 
+// IdempotencyIDField is the metadata key the command gateway stamps a keyed
+// request's id under (idempotency.LogID), on every event the request appends.
+const IdempotencyIDField = "idempotencyId"
+
+// EventsWithIdempotencyID returns, in order and as committed (not upcast),
+// the events of one stream whose metadata carries id under
+// IdempotencyIDField: what one keyed request appended, for the gateway to
+// answer its retry when the saved answer was lost. It reads that one stream
+// (idx_events_stream); there is no index of its own.
+func (s *Store) EventsWithIdempotencyID(ctx context.Context, aggregate, aggregateID, id string) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT position, id, aggregate, aggregate_id, sequence, type, data, metadata, version, created
+		 FROM events WHERE aggregate = ? AND aggregate_id = ? AND json_extract(metadata, '$.`+IdempotencyIDField+`') = ?
+		 ORDER BY sequence`,
+		aggregate, aggregateID, id,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanEvents(rows)
+}
+
 // stampCommandID merges {"commandId": id} into existing metadata, the
 // convention CommandApplied's restart-check query looks for. Existing keys
 // are preserved.

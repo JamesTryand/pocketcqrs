@@ -155,6 +155,14 @@ func (s *Store) RunPruner(ctx context.Context, interval, maxAge time.Duration, l
 	}
 }
 
+// LogID is what every event a keyed request appends carries in its metadata
+// (under events.IdempotencyIDField, stamped by the gateway in the append's own
+// transaction), so the log itself answers a retry whose saved answer was lost:
+// the backend died between the append and Save, or Save failed. It hashes the
+// key with the request, never storing the caller's key: the log is kept for
+// good, and erasure cannot reach a value in it.
+func LogID(key, requestHash string) string { return Hash("log", key, requestHash) }
+
 // Hash computes the request identity Lookup/Save compare against, so the
 // same key reused for a genuinely different request is caught rather than
 // silently replayed or silently accepted. Order matters; callers must hash

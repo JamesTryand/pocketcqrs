@@ -188,7 +188,13 @@ const ErasureRefused = "erasure commands are refused until the host wires an Aut
 // verbatim rather than re-deciding the command (nothing else is recorded:
 // a 409 is decided again); the same key with a different
 // aggregate/id/command/body returns 422, and a key over
-// idempotency.MaxKeyLength characters 400.
+// idempotency.MaxKeyLength characters 400. Every event a keyed request
+// appends carries its idempotency.LogID (a hash, never the key) in its
+// metadata, in the append's own transaction, so when the saved answer is
+// missing (the backend died between the append and the save, or the save
+// failed) the log answers the retry the same way. A request that appended
+// nothing leaves nothing to find and is decided again, which cannot double
+// what was recorded.
 //
 // If Config.Forward is set, every command request is proxied to it
 // immediately — no local Mode check, no local auth check, no local decide —
@@ -291,8 +297,14 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 		if cfg.Idempotency != nil {
 			idemKey = re.Request.Header.Get("Idempotency-Key")
 		}
+		meta := actorMeta(re, cfg)
 		if idemKey != "" {
 			idemHash = idempotency.Hash(aggregate, id, cmdName, string(payload))
+			logID := idempotency.LogID(idemKey, idemHash)
+			if meta == nil {
+				meta = map[string]any{}
+			}
+			meta[events.IdempotencyIDField] = logID
 			result, err := cfg.Idempotency.Lookup(re.Request.Context(), idemKey, idemHash)
 			switch {
 			case errors.Is(err, idempotency.ErrKeyReused):
@@ -304,15 +316,29 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 			case result != nil:
 				return re.Blob(result.Status, "application/json", result.Body)
 			}
+			logged, err := registry.EventsWithIdempotencyID(re.Request.Context(), aggregate, id, logID)
+			if err != nil {
+				return unavailable(re, "idempotency lookup failed: "+err.Error(),
+					map[string]any{"hint": "nothing was applied; safe to retry shortly"})
+			}
+			if len(logged) > 0 {
+				// applied, its answer never saved: the log answers, and
+				// the answer is saved now for the next retry
+				raw, err := json.Marshal(map[string]any{"events": logged})
+				if err != nil {
+					return problem(re, http.StatusInternalServerError, "command applied but its answer could not be encoded: "+err.Error(), nil)
+				}
+				_ = cfg.Idempotency.Save(context.WithoutCancel(re.Request.Context()), idemKey, idemHash, http.StatusOK, raw)
+				return re.Blob(http.StatusOK, "application/json", raw)
+			}
 		}
 
 		var appended []events.Event
 		if cfg.Batching != nil {
-			appended, err = handleViaBatching(re, cfg, aggregate, id, cmdName, payload)
+			appended, err = handleViaBatching(re, cfg, aggregate, id, cmdName, payload, meta)
 		} else {
 			appended, err = registry.HandleWithMeta(re.Request.Context(), aggregate, id,
-				decider.Command{Name: cmdName, Payload: json.RawMessage(payload)},
-				actorMeta(re, cfg))
+				decider.Command{Name: cmdName, Payload: json.RawMessage(payload)}, meta)
 		}
 		// None of the answers below but the final 200 is recorded for
 		// Idempotency-Key replay (G7): each one applied nothing, or (a 500,
@@ -507,8 +533,7 @@ var errBatchTimeout = errors.New("gateway: batch commit did not complete in time
 // place (see batching.Writer.Enqueue's doc comment); getting this wrong
 // here would silently defeat it regardless of how correct the writer
 // itself is.
-func handleViaBatching(re *core.RequestEvent, cfg Config, aggregate, id, cmdName string, payload []byte) ([]events.Event, error) {
-	meta := actorMeta(re, cfg)
+func handleViaBatching(re *core.RequestEvent, cfg Config, aggregate, id, cmdName string, payload []byte, meta map[string]any) ([]events.Event, error) {
 	if meta == nil {
 		meta = map[string]any{}
 	}

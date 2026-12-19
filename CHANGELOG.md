@@ -42,12 +42,17 @@ All notable changes to PocketCQRS. Format loosely follows
   outbox entry is saved as called before the first command goes, so a kill in between never calls out again or tells
   the owner both outcomes. A kill between the call and that save still calls again: a call that must not happen twice
   sends the outside system a key derived from the event's id.
-- **The gateway saves an Idempotency-Key's answer even when the caller has gone.** The save used the request's
-  context, so a caller killed while waiting cancelled it after the command was applied; its retry was decided again
-  and refused (`already-exists`), and the event dead-lettered. The outbox kill smoke test failed this way in 2 of 7 runs
-  on v0.37.0 (first written here as "about one run in two"; the 7 were measured). (A backend that dies between the append and the save still loses the answer: the two are not
-  one transaction.)
-  (venture-overview hub LATER, "A new outside-call rule starts at the beginning of the log".)
+- **A keyed command whose answer was lost is answered from the log.** Every event a request with an Idempotency-Key
+  appends carries the request's `idempotency.LogID` (a hash of the key and the request, never the key) in its metadata,
+  in the append's own transaction, on the direct and the batching path. When no answer was saved (the backend died
+  between the append and the save, or the caller was killed while waiting and the save was cancelled), the retry finds
+  those events (`events.Store.EventsWithIdempotencyID`, a read of that one stream) and gets the first 200 verbatim.
+  Before, it was decided again and refused (`already-exists`), and the outside caller dead-lettered an event whose
+  command was done: the outbox kill smoke test failed this way in 2 of 7 runs on v0.37.0. The gateway also saves the
+  answer with a context the caller's end does not cancel. `TestContractAnswersFromTheLogWhenTheAnswerWasLost` and its
+  batching twin lose the save after the append every run, and fail on v0.37.0's code every run. A request that appended
+  nothing leaves nothing to find and is decided again, which cannot double what was recorded. (Venture-overview hub
+  LATER, "the outbound caller, what ec1858a left".)
 
 ### Added
 
