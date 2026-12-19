@@ -302,8 +302,8 @@ dry run — so an import executes them against the code it just generated,
 before anything is written:
 
 ```
-Scenarios checked against the generated code: 3 passed, 1 failed, 0 skipped
-  ✓ [stateChange] Placing an order records Order Placed
+Scenarios checked against the generated code: 2 passed, 2 failed, 0 skipped
+  ✗ [stateChange] Placing an order records Order Placed
       would append OrderPlaced — but the example data differs: …
   ✗ [stateView] Order summary reflects a placed order before shipment
       result: status missing
@@ -320,7 +320,10 @@ lacks fails even when some other rule refuses first. A `stateChange` scenario
 whose `then.events` is empty (schema 6.2.0) is an assertion too: it passes,
 as "accepted, nothing recorded", only when the command is accepted and
 records no events, so a forgotten event or a refusal fails it; a `then` with
-no `events` at all is refused. A command scenario's
+no `events` at all is refused. The events' data is an assertion as well
+(v0.38.0): each field a `then` event names must be what the generated code
+wrote, a field named `null` must be unset (left out, or null), and a field it
+does not name is not compared. Before, differing data passed with a note. A command scenario's
 `when.actor` and `when.at` (schema 3.10.0) are passed to the decider as
 `command.actor` and `command.now`. Before the decider, the command's
 authorization runs as the gateway runs it (package `cmdauth`), over read
@@ -332,7 +335,11 @@ it, so `requiredRole` and `fieldGatedRole` must admit it (refusing with
 "not authorized to issue <Command> on <aggregate>") and a declaration whose
 `bypassRoles` name it is skipped. Without a role, the actor holds the
 command's required roles and none of its bypass roles. `stateView` scenarios fold the fixture
-through the generated projection and query the resulting rows. A `stateView`
+through the generated projection and query the resulting rows. Each given
+event is on its own stream, its aggregate's id field in its data (v0.38.0), so
+a read model whose rows are not one per stream fails unless it names its
+`rowKeyField`; before, each event was put on the stream of the read model's
+own key, and a projection keyed by stream passed. A `stateView`
 scenario naming a `when.caller` (3.8.0) reads as that caller: the rows are
 loaded, with the collections a granting scope joins, into a scratch PocketBase
 app carrying the exact `//@rule` the import generated, and only the rows
