@@ -52,10 +52,16 @@ func TestDashboardBrowsing(t *testing.T) {
 	}
 }
 
-// TestDashboardLiveFragments checks the polling contract end to end: the
-// page carries a trigger, the fragment is a fragment, and it renders its own
-// trigger — which is what keeps the loop alive, since htmx 4 has no
-// stop-polling status code.
+// TestDashboardLiveFragments checks the live contract end to end: the page
+// carries a trigger, the fragment is a fragment, and it renders its own
+// trigger, which keeps it live after its first swap. Since v0.37.0 the
+// trigger is the page's change event, raised when the engine moves (the page
+// follows /live/catalog), not a two-second timer: liveTrigger is the
+// dashboard's livePoll.
+// liveTrigger is pocketcqrs-dashboard's livePoll (server.go), which this
+// package cannot import.
+const liveTrigger = "changed from:body"
+
 func TestDashboardLiveFragments(t *testing.T) {
 	h := startBackend(t, nil)
 	h.startDashboard()
@@ -66,8 +72,8 @@ func TestDashboardLiveFragments(t *testing.T) {
 		{"/consumers", "/fragments/checkpoints", `id="checkpoints-body"`},
 	} {
 		_, page := h.dash(http.MethodGet, tc.page, nil, false)
-		if err := contains(page, `hx-get="`+tc.fragment+`"`, `hx-trigger="every 2s"`); err != nil {
-			t.Errorf("%s does not poll: %v", tc.page, err)
+		if err := contains(page, `hx-get="`+tc.fragment+`"`, `hx-trigger="`+liveTrigger+`"`); err != nil {
+			t.Errorf("%s is not live: %v", tc.page, err)
 		}
 
 		status, frag := h.dash(http.MethodGet, tc.fragment, nil, true)
@@ -78,8 +84,8 @@ func TestDashboardLiveFragments(t *testing.T) {
 		if strings.Contains(strings.ToLower(frag), "<!doctype") {
 			t.Errorf("%s returned a whole page", tc.fragment)
 		}
-		if err := contains(frag, tc.marker, `hx-trigger="every 2s"`); err != nil {
-			t.Errorf("%s: %v — polling would stop after one tick", tc.fragment, err)
+		if err := contains(frag, tc.marker, `hx-trigger="`+liveTrigger+`"`); err != nil {
+			t.Errorf("%s: %v — it would stop after one swap", tc.fragment, err)
 		}
 	}
 
@@ -92,7 +98,7 @@ func TestDashboardLiveFragments(t *testing.T) {
 
 // TestDashboardExpiredSessionUnderPoll is the defect the fragment design
 // exists to prevent: a 303 would be followed by htmx's fetch and the whole
-// sign-in page swapped into a table body, every two seconds, forever.
+// sign-in page swapped into a table body, at every refresh, forever.
 func TestDashboardExpiredSessionUnderPoll(t *testing.T) {
 	h := startBackend(t, nil)
 	h.startDashboard()
