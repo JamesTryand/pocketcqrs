@@ -20,8 +20,8 @@ All notable changes to PocketCQRS. Format loosely follows
   sends the outside system a key derived from the event's id.
 - **The gateway saves an Idempotency-Key's answer even when the caller has gone.** The save used the request's
   context, so a caller killed while waiting cancelled it after the command was applied; its retry was decided again
-  and refused (`already-exists`), and the event dead-lettered. The outbox kill smoke test failed about one run in two
-  this way on v0.37.0. (A backend that dies between the append and the save still loses the answer: the two are not
+  and refused (`already-exists`), and the event dead-lettered. The outbox kill smoke test failed this way in 2 of 7 runs
+  on v0.37.0 (first written here as "about one run in two"; the 7 were measured). (A backend that dies between the append and the save still loses the answer: the two are not
   one transaction.)
   (venture-overview hub LATER, "A new outside-call rule starts at the beginning of the log".)
 
