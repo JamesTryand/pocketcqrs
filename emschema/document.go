@@ -815,7 +815,11 @@ type Hotspot struct {
 // command) or of the command ({"command": name}), besides a literal. The
 // generated deciders copy it; the import checks the field exists with the
 // event field's type, and refuses personal data at either end.
-const SchemaVersion = "6.4.0"
+//
+// 6.4.1 (no structural change: a scenario's field named null means unset)
+// was vendored on 2026-12-19. TestSchemaVersionIsTheCopysDefault keeps this
+// mark at the copy's default.
+const SchemaVersion = "6.4.1"
 
 // Slice patterns and scenario kinds, as the v2 schema defines them.
 const (
