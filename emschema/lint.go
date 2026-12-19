@@ -152,13 +152,21 @@ func Lint(doc *Document) *Report {
 // bump declares 1.x while being a v2 document, and a genuine v1 document
 // declares the same. Only the shape distinguishes them, and it stays correct
 // whatever the header says.
+// sameGeneration: the same major and minor version. A patch changes no shape
+// (eventmodelschema's own rule), so a 6.4.0 document is this importer's
+// generation when it targets 6.4.1, and is not noted.
+func sameGeneration(a, b string) bool {
+	pa, pb := strings.SplitN(a, ".", 3), strings.SplitN(b, ".", 3)
+	return len(pa) >= 2 && len(pb) >= 2 && pa[0] == pb[0] && pa[1] == pb[1]
+}
+
 func checkGeneration(doc *Document, r *Report) {
 	// The version is worth REPORTING now that upstream bumps it, and still
 	// not worth TRUSTING. A document written between the v2 schema changes
 	// and the 2.0.0 bump declares 1.x while being a v2 document, and a
 	// genuine v1 document declares the same — only the shape tells them
 	// apart. So this is a note, never a branch.
-	if v := doc.EventModelingSchemaVersion; v != "" && v != SchemaVersion {
+	if v := doc.EventModelingSchemaVersion; v != "" && !sameGeneration(v, SchemaVersion) {
 		r.warnf("the document declares eventModelingSchemaVersion %q; this importer targets %q. "+
 			"That is not in itself a problem — the version header cannot distinguish a v1 document "+
 			"from a v2 one written before the bump, so the document's SHAPE is what was checked",

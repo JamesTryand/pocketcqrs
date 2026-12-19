@@ -323,6 +323,16 @@ func TestVersionIsReportedNotTrusted(t *testing.T) {
 		}
 	}
 
+	// another patch of the same generation is not remarked on either: a patch
+	// changes no shape
+	parts := strings.SplitN(SchemaVersion, ".", 3)
+	rep = Lint(base(parts[0] + "." + parts[1] + ".99"))
+	for _, w := range rep.Warnings {
+		if strings.Contains(w, "eventModelingSchemaVersion") {
+			t.Errorf("another patch of %s should not be remarked on: %s", SchemaVersion, w)
+		}
+	}
+
 	// an older header is NOTED, not refused: the shape is v2-valid, so the
 	// document imports
 	rep = Lint(base("1.0.0"))

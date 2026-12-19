@@ -78,7 +78,8 @@ All notable changes to PocketCQRS. Format loosely follows
 
 - **An export declares eventmodelschema 6.4.1, the vendored copy's own default.** `emschema.SchemaVersion` had stayed
   behind its copy before (6.2.0 against 6.3.0); `TestSchemaVersionIsTheCopysDefault` now fails when a bump moves the copy
-  and not the mark. (Hub LATER, "`emschema.SchemaVersion` constant said 6.2.0".)
+  and not the mark. The note on a document declaring another version compares major and minor only, so a 6.4.0 document
+  is not noted: a patch changes no shape. (Hub LATER, "`emschema.SchemaVersion` constant said 6.2.0".)
 - **Verify no longer warns that a command with declared outcomes "needs an outcome rule written in decide()".**
   Its outcomes already choose among its events; only a command that may record several events and declares no
   outcomes leaves a rule to write. (Hub LATER, the payments scratch model's six false warnings.)
