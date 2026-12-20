@@ -98,7 +98,7 @@ func TestGeneratedWiringCompiles(t *testing.T) {
 			for _, args := range [][]string{{"mod", "tidy"}, {"build", "./..."}} {
 				cmd := exec.Command("go", args...)
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
+				cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("go %s: %v\n%s\n--- register.go\n%s", strings.Join(args, " "), err, out, src)
 				}

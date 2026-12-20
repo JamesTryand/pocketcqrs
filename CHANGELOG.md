@@ -5,6 +5,17 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ## Unreleased
 
+### Tests
+
+- **The tests that build a generated module fetch what the module cache lacks.** scaffold's Go tests and the smoke
+  suite's Go consumer ran `go mod tidy` with module lookup turned off (`GOPROXY=off`), so they passed only where the
+  cache already held every module the generated code needs. From empty module and build caches (Go 1.25.5, as CI
+  runs), `TestGeneratedWiringCompiles` and `TestGoConsumerOutsideTheRepository` failed ("module lookup disabled by
+  GOPROXY=off") and now pass. pocketcqrs itself still comes from the checkout, through each module's `replace`; what
+  these tests no longer show is that a generated module needs nothing the module cache lacks. `gofmt` drift in
+  `scaffold/outcomes.go` and `emschema/outcomes_test.go` is fixed too. GitHub's CI has failed every push since
+  2026-10-17; this is the cause reproduced, not shown to be the only one.
+
 ### Docs
 
 - **v0.38.0's entry below corrected after its tag**: it said the vendored schema was 6.4.0 and called differing

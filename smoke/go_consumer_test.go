@@ -47,17 +47,19 @@ func TestGoConsumerOutsideTheRepository(t *testing.T) {
 		t.Fatal("init copied pocketcqrs's host package into the program")
 	}
 
-	offline := []string{"GOFLAGS=-mod=mod", "GOPROXY=off"}
-	run(app, offline, "go", "mod", "tidy")
+	// modules come from the cache, or the proxy where the cache lacks one (a fresh machine, as in CI); pocketcqrs from
+	// the checkout, through the replace init wrote
+	modEnv := []string{"GOFLAGS=-mod=mod"}
+	run(app, modEnv, "go", "mod", "tidy")
 	exe := "tickets"
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
 	built := filepath.Join(app, exe)
-	run(app, offline, "go", "build", "-o", built, ".")
+	run(app, modEnv, "go", "build", "-o", built, ".")
 	// regenerating through the tool dependency (go generate) leaves it building
-	run(app, offline, "go", "generate", "./...")
-	run(app, offline, "go", "build", "-o", built, ".")
+	run(app, modEnv, "go", "generate", "./...")
+	run(app, modEnv, "go", "build", "-o", built, ".")
 
 	h := startBackendBin(t, func(dir string) string {
 		out := filepath.Join(dir, exe)

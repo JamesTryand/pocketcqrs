@@ -132,7 +132,7 @@ func runGeneratedGo(t *testing.T, d Domain, behaviour string) {
 	if err := os.WriteFile(filepath.Join(dir, "behaviour_test.go"), []byte(behaviour), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off")
+	env := append(os.Environ(), "GOFLAGS=-mod=mod")
 	tidy := exec.Command("go", "mod", "tidy")
 	tidy.Dir, tidy.Env = dir, env
 	if out, err := tidy.CombinedOutput(); err != nil {

@@ -47,7 +47,6 @@ func TestOutcomeOrderIsChecked(t *testing.T) {
 	}
 }
 
-
 // Schema 6.4.0: an outcome's set copies a field of the state or the command,
 // checked at import: the field exists, with the event field's type, and
 // neither end is personal data. Each rule broken once.
@@ -65,13 +64,13 @@ func TestSetCopiesAreChecked(t *testing.T) {
 	for name, c := range map[string]struct {
 		set, wantErr string
 	}{
-		"from state":             {`{"copied":{"state":"label"}}`, ""},
-		"from command":           {`{"copied":{"command":"by"}}`, ""},
-		"no such state field":    {`{"copied":{"state":"nope"}}`, "which no event of aggregate"},
-		"no such command field":  {`{"copied":{"command":"nope"}}`, "which the command does not carry"},
-		"another type":           {`{"copied":{"command":"count"}}`, "set copies command field"},
-		"into personal data":     {`{"who":{"state":"label"}}`, "personal-data field"},
-		"both sides":             {`{"copied":{"state":"label","command":"by"}}`, ""},
+		"from state":            {`{"copied":{"state":"label"}}`, ""},
+		"from command":          {`{"copied":{"command":"by"}}`, ""},
+		"no such state field":   {`{"copied":{"state":"nope"}}`, "which no event of aggregate"},
+		"no such command field": {`{"copied":{"command":"nope"}}`, "which the command does not carry"},
+		"another type":          {`{"copied":{"command":"count"}}`, "set copies command field"},
+		"into personal data":    {`{"who":{"state":"label"}}`, "personal-data field"},
+		"both sides":            {`{"copied":{"state":"label","command":"by"}}`, ""},
 	} {
 		d, err := Load(writeDoc(t, doc(c.set)))
 		if name == "both sides" {

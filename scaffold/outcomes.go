@@ -37,7 +37,9 @@ type SetRef struct {
 }
 
 // MarshalJSON writes the schema's form, {"state": name} or {"command": name}.
-func (r SetRef) MarshalJSON() ([]byte, error) { return json.Marshal(map[string]string{r.Side: r.Field}) }
+func (r SetRef) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]string{r.Side: r.Field})
+}
 
 // OutcomeHook is the hand-written condition of command c's outcome i.
 func OutcomeHook(c Command, i int) string { return fmt.Sprintf("%sOutcome%d", c.Name, i) }
