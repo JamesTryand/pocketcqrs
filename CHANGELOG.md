@@ -14,7 +14,8 @@ All notable changes to PocketCQRS. Format loosely follows
   GOPROXY=off") and now pass. pocketcqrs itself still comes from the checkout, through each module's `replace`; what
   these tests no longer show is that a generated module needs nothing the module cache lacks. `gofmt` drift in
   `scaffold/outcomes.go` and `emschema/outcomes_test.go` is fixed too. GitHub's CI has failed every push since
-  2026-10-17; this is the cause reproduced, not shown to be the only one.
+  2026-10-17; this is the cause reproduced, not shown to be the only one. Nothing outside these tests ran `go mod tidy`
+  offline (checked 2026-12-20 across the consumers we build), so no build relies on it, and the property is given up.
 
 ### Docs
 
