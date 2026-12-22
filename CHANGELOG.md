@@ -3,6 +3,28 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.40.1 — the decode check before the refusal rules takes sealed personal data
+
+### Fixed
+
+- **v0.40.0's decode check refused personal data that arrives sealed. Do not use v0.40.0.** The check typed each field
+  as plain text, where the command's own decode types a personal-data field `pii.Value[T]`. So every command sealed at
+  intake (command batching seals each payload, and is on by default) whose command has a refusal rule was refused
+  ("cannot unmarshal object into Go struct field .email of type string"), and a reaction carrying a stored event's
+  sealed data was dropped at INFO. The check now types each field as the command's own decode does. Found by the
+  hub's retrospective of v0.40.0, before any host used it; no test had personal data and a rule together, and
+  `scaffold/refusals_pii_go_test.go` now does (a plain and a sealed command taken, a reaction carrying sealed data
+  applied, a malformed command answered with its decode error). Checked on four real models with `schema verify --lang
+  go`: every scenario passes.
+- **docs/go-guide.md** says what v0.40.0 retries.
+
+### Known
+
+- Since v0.40.0 a reaction whose target cannot store personal data for its subject (the subject erased; its subject
+  field empty; a value sealed under another subject) is retried every pass, so that reactor stops on it: such a failure
+  is not the target's refusal, and no person can mend an erased subject. v0.39.0 logged it and moved on. Which it
+  should be is the hub's open QUESTIONS GM1.
+
 ## v0.40.0 — a reaction that fails for any reason but a refusal is retried; the generated refusal rules answer a command's decode error first
 
 ### Fixed

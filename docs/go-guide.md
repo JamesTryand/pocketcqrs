@@ -267,9 +267,10 @@ func (fulfillment) React(ev events.Event) []reactors.Reaction {
 Reactors are durable consumers mapping committed events to follow-up
 commands, dispatched **through the registry** — reactions become events like
 everything else, with `causationId`/`correlationId` metadata and
-`actor=reactor:<name>`. Domain rejections are logged and skipped (use
-deterministic target ids so retries are no-ops); concurrency conflicts are
-retried.
+`actor=reactor:<name>`. A target's refusal is logged and skipped (use
+deterministic target ids so retries are no-ops); any other failure (a write
+clash, a stream that fails to load or fold, a failed append) stops the
+reactor, which retries the event next pass (v0.40.0).
 
 ## Calling out from Go
 

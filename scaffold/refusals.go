@@ -408,7 +408,11 @@ func writeGoOwnership(b *strings.Builder, c Command) {
 // its decode error: a malformed payload, or a field of the wrong type, is
 // answered with that error before any rule can refuse it for another reason
 // (hub QUESTIONS GG2 (1); before, the rules read an empty map).
-func writeGoPayloadCheck(b *strings.Builder, c Command) {
+// Each field is typed as the command's own decode types it (typeOf, the generator's
+// fieldGoType): a personal-data field is pii.Value[T], which takes a sealed value,
+// so the check refuses exactly what the case's own decode refuses (v0.40.0 typed
+// it as plain text and refused every sealed command that has a rule).
+func writeGoPayloadCheck(b *strings.Builder, c Command, typeOf func(name, typ string) string) {
 	b.WriteString("\t\t\t\t// the command's decode error comes before any rule\n")
 	b.WriteString("\t\t\t\trefusalCommand, refusalErr := refusalPayload(cmd.Payload)\n")
 	b.WriteString("\t\t\t\tif refusalErr != nil {\n\t\t\t\t\treturn nil, refusalErr\n\t\t\t\t}\n")
@@ -417,17 +421,17 @@ func writeGoPayloadCheck(b *strings.Builder, c Command) {
 	}
 	b.WriteString("\t\t\t\tif len(cmd.Payload) > 0 {\n\t\t\t\t\tvar refusalTyped struct {\n")
 	for _, f := range c.Fields {
-		fmt.Fprintf(b, "\t\t\t\t\t\t%s %s `json:%q`\n", ExportName(f.Name), goType(f.Type), f.Name)
+		fmt.Fprintf(b, "\t\t\t\t\t\t%s %s `json:%q`\n", ExportName(f.Name), typeOf(f.Name, f.Type), f.Name)
 	}
 	b.WriteString("\t\t\t\t\t}\n\t\t\t\t\tif err := json.Unmarshal(cmd.Payload, &refusalTyped); err != nil {\n\t\t\t\t\t\treturn nil, err\n\t\t\t\t\t}\n\t\t\t\t}\n")
 }
 
-func writeGoRefusals(b *strings.Builder, c Command) {
+func writeGoRefusals(b *strings.Builder, c Command, typeOf func(name, typ string) string) {
 	if len(c.Refusals) == 0 {
 		return
 	}
 	b.WriteString("\t\t\t\t// refuseWhen (schema 3.10.0), in order: the first rule that holds refuses\n")
-	writeGoPayloadCheck(b, c)
+	writeGoPayloadCheck(b, c, typeOf)
 	readsCommand := false
 	for _, r := range c.Refusals {
 		conds := make([]string, len(r.All))
