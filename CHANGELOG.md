@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased (v0.41.0) — a reaction that keeps failing is kept as a dead letter, and its reactor goes on; a later reaction to its stream waits behind it
+## v0.41.0 — a reaction that keeps failing is kept as a dead letter, and its reactor goes on; a later reaction to its stream waits behind it
 
 Not yet released: dotnetcqrs builds the same (the hub's QUESTIONS GM4 and GM5), and the two are released together.
 
