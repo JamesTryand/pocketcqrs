@@ -95,6 +95,24 @@ func TestRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A command's decode error comes before any rule (hub QUESTIONS GG2 (1)):
+// malformed, or a field of the wrong type, the caller hears that, not a rule
+// it may not have broken.
+func TestTheDecodeErrorComesBeforeAnyRule(t *testing.T) {
+	logged := events.Event{Type: BookingMade, Data: json.RawMessage(` + "`" + `{"duration":8,"tags":["night"]}` + "`" + `)}
+	claimed := events.Event{Type: BookingHeld, Data: json.RawMessage(` + "`" + `{"heldFor":"plan-1"}` + "`" + `)}
+	held := fold(t, logged, claimed)
+	for _, payload := range []string{` + "`" + `{"duration":` + "`" + `, ` + "`" + `{"duration":"long"}` + "`" + `} {
+		got := refusal(t, held, "ChangeBooking", payload)
+		if got == "" || got == "booking is held by an event plan" {
+			t.Errorf("%s: got %q, want its decode error before any rule", payload, got)
+		}
+	}
+	if got := refusal(t, held, "ChangeBooking", ` + "`" + `{"duration":7}` + "`" + `); got != "booking is held by an event plan" {
+		t.Errorf("a well-formed command still meets the rules: got %q", got)
+	}
+}
 `
 
 // The Go target's refusals, run: the generated decider is built in its own

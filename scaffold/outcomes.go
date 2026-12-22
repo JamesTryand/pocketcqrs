@@ -426,7 +426,7 @@ func writeGoOutcomes(b *strings.Builder, c Command, fieldGoType func(name, typ s
 		}
 	}
 	if readsCommand && !c.readsCommandInRefusals() {
-		b.WriteString("\t\t\t\trefusalCommand := refusalPayload(cmd.Payload)\n")
+		writeGoPayloadCheck(b, c)
 	}
 	byName := map[string]Event{}
 	for _, e := range c.Events {

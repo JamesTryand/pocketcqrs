@@ -48,7 +48,7 @@ func TestDispatchSeparatesPermanentFaultsFromDomainRejections(t *testing.T) {
 
 	t.Run("domain rejection stays quiet", func(t *testing.T) {
 		var logged, warned []string
-		d := &fakeDispatcher{err: errors.New("task already exists")}
+		d := &fakeDispatcher{err: &decider.RejectionError{Err: errors.New("task already exists")}}
 
 		err := Dispatch(ctx, d, "r", trigger, reactions,
 			func(m string, _ ...any) { logged = append(logged, m) },

@@ -249,7 +249,7 @@ func TestDispatchRetriesOnConcurrencyAndContinuesOnRejection(t *testing.T) {
 	}
 
 	// a domain rejection is logged and the rest still go out
-	rejected := &fakeDispatcher{err: errors.New("task already exists")}
+	rejected := &fakeDispatcher{err: &decider.RejectionError{Err: errors.New("task already exists")}}
 	if err := Dispatch(ctx, rejected, "fulfillment", trigger, reactions, nil, nil); err != nil {
 		t.Fatalf("a domain rejection must not block the log: %v", err)
 	}

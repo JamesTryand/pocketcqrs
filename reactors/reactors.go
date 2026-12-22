@@ -208,22 +208,35 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 				"reactor", name, "cause", ev.ID,
 				"target", reaction.Aggregate+"/"+reaction.ID, "command", reaction.Command.Name,
 				"error", err)
-		default:
-			// domain rejection (incl. the idempotency path, e.g. "already
-			// exists"): log and continue — never block the log.
+		case decider.IsRejection(err):
+			// the target's own verdict (incl. the idempotency path, e.g.
+			// "already exists"): log and continue, never block the log.
 			//
 			// This stays INFO deliberately. At-least-once delivery means a
 			// redelivered reaction hitting the target's own "already exists"
 			// rule IS the idempotency mechanism working, and promoting the
 			// whole arm to a warning would make correct operation noisy.
-			// "unknown command" also lands here and should not — it is
-			// permanent — but it arrives as an untyped errors.New from the
-			// aggregate's own Decide, so there is nothing to match on. That
-			// is why the gate is at load time. See f2-dispatch-gate-scope.md.
+			// "unknown command" also lands here: the registry marks every
+			// error a decide returns as its verdict (decider.RejectionError),
+			// and it is why the gate is at load time. See
+			// f2-dispatch-gate-scope.md.
 			logger("reaction rejected",
 				"reactor", name, "cause", ev.ID,
 				"target", reaction.Aggregate+"/"+reaction.ID, "command", reaction.Command.Name,
 				"error", err)
+		default:
+			// Not a verdict: the target stream failed to load or fold, the
+			// decide never reached one, or the append failed. Nothing was
+			// decided, so dropping it would lose the reaction (a payment
+			// neither delivered nor held). Stop and retry the whole event
+			// next pass, as a write clash is (hub QUESTIONS GG1 (1)). A
+			// stream that can never be folded stops this reactor until a
+			// person mends it, and says so at WARN on every pass.
+			warn("reaction failed and is retried: not a refusal",
+				"reactor", name, "cause", ev.ID,
+				"target", reaction.Aggregate+"/"+reaction.ID, "command", reaction.Command.Name,
+				"error", err)
+			return err
 		}
 	}
 	return nil

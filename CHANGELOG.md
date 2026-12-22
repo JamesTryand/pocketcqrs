@@ -3,6 +3,26 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.40.0 — a reaction that fails for any reason but a refusal is retried; the generated refusal rules answer a command's decode error first
+
+### Fixed
+
+- **A reaction whose command fails for any reason but the target's refusal is retried, not dropped.** `reactors.Dispatch`
+  logged at INFO and moved past every failure but a write clash or an unknown aggregate, so a target stream that
+  failed to load or fold, a decide that reached no verdict (`decider.ErrDecideFault`) or an append that failed lost
+  the reaction while the checkpoint advanced. Now only the target's own verdict (`decider.IsRejection`: a refusal,
+  "already exists" on a redelivery, an unknown command) is logged and passed; any other failure warns ("reaction
+  failed and is retried: not a refusal") and returns its error, so the event is retried whole next pass, as a write
+  clash is. A stream that can never be folded stops that reactor, loudly, until a person mends it. A `Dispatcher` of
+  your own must mark its refusals with `decider.RejectionError`, as the registry does: a plain error is now retried.
+  Why: a reaction lost after payment leaves a payment neither delivered nor held (the hub's QUESTIONS GG1, option (1),
+  the user, 2026-12-20).
+- **The generated Go refusal rules answer a command's decode error first.** `refusalPayload` dropped its decode error,
+  so a malformed command, or a field of the wrong type, met the refusal rules on an empty map and could be refused
+  for a rule it did not break. The generated case now returns the decode error before any rule, checking each field
+  against the command's own fields' types; an empty payload is still no fields. Regenerate to pick it up (the hub's
+  QUESTIONS GG2, option (1)).
+
 ## v0.39.0 — a link carries the sender's stream position and a target id may join several fields; verify warns again for an event no outcome names; the schema version is read from its copy (schema 6.4.2)
 
 ### Added

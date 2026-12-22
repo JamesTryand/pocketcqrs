@@ -277,10 +277,18 @@ func refusalFold(known map[string]any, data json.RawMessage) map[string]any {
 	return out
 }
 
-func refusalPayload(raw json.RawMessage) map[string]any {
+// refusalPayload is the command's payload for the rules to read, or its
+// decode error, which the decider returns before any rule (hub QUESTIONS
+// GG2 (1)). An empty payload is no fields, not an error.
+func refusalPayload(raw json.RawMessage) (map[string]any, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
 	var fields map[string]any
-	_ = json.Unmarshal(raw, &fields)
-	return fields
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	return fields, nil
 }
 
 func refusalSet(v any) bool { return v != nil }
@@ -396,12 +404,30 @@ func writeGoOwnership(b *strings.Builder, c Command) {
 		ExportName(c.OwnedBy.StateField), c.OwnedBy.Message)
 }
 
+// writeGoPayloadCheck emits the command's payload for the rules to read, after
+// its decode error: a malformed payload, or a field of the wrong type, is
+// answered with that error before any rule can refuse it for another reason
+// (hub QUESTIONS GG2 (1); before, the rules read an empty map).
+func writeGoPayloadCheck(b *strings.Builder, c Command) {
+	b.WriteString("\t\t\t\t// the command's decode error comes before any rule\n")
+	b.WriteString("\t\t\t\trefusalCommand, refusalErr := refusalPayload(cmd.Payload)\n")
+	b.WriteString("\t\t\t\tif refusalErr != nil {\n\t\t\t\t\treturn nil, refusalErr\n\t\t\t\t}\n")
+	if len(c.Fields) == 0 {
+		return
+	}
+	b.WriteString("\t\t\t\tif len(cmd.Payload) > 0 {\n\t\t\t\t\tvar refusalTyped struct {\n")
+	for _, f := range c.Fields {
+		fmt.Fprintf(b, "\t\t\t\t\t\t%s %s `json:%q`\n", ExportName(f.Name), goType(f.Type), f.Name)
+	}
+	b.WriteString("\t\t\t\t\t}\n\t\t\t\t\tif err := json.Unmarshal(cmd.Payload, &refusalTyped); err != nil {\n\t\t\t\t\t\treturn nil, err\n\t\t\t\t\t}\n\t\t\t\t}\n")
+}
+
 func writeGoRefusals(b *strings.Builder, c Command) {
 	if len(c.Refusals) == 0 {
 		return
 	}
 	b.WriteString("\t\t\t\t// refuseWhen (schema 3.10.0), in order: the first rule that holds refuses\n")
-	b.WriteString("\t\t\t\trefusalCommand := refusalPayload(cmd.Payload)\n")
+	writeGoPayloadCheck(b, c)
 	readsCommand := false
 	for _, r := range c.Refusals {
 		conds := make([]string, len(r.All))
