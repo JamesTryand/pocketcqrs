@@ -21,6 +21,15 @@ type replayable struct {
 func (r *replayable) Name() string    { return "reactor:grant" }
 func (r *replayable) IsEffect() bool  { return true }
 func (r *replayable) SetsAside() bool { return true }
+
+// plain runs here and keeps no letters to replay, as the outbound caller's
+// consumer.
+type plain struct{}
+
+func (plain) Name() string                                  { return "extcall:notify" }
+func (plain) IsEffect() bool                                { return true }
+func (plain) Apply(_ context.Context, _ events.Event) error { return nil }
+
 func (r *replayable) Apply(_ context.Context, ev events.Event) error {
 	if r.fail {
 		return errors.New("still failing")
@@ -42,7 +51,7 @@ func TestRetryDeadLettersReplaysAReactorsLetterThroughTheEngine(t *testing.T) {
 	}
 	defer store.Close()
 	ev := events.Event{Position: 7, ID: "e1", Aggregate: "purchase", AggregateID: "p1", Sequence: 1, Type: "PaymentRecorded"}
-	for _, consumer := range []string{"reactor:grant", "reactor:gone"} {
+	for _, consumer := range []string{"reactor:grant", "reactor:gone", "extcall:notify"} {
 		if err := store.AddDeadLetter(ctx, consumer, ev, errors.New("boom")); err != nil {
 			t.Fatal(err)
 		}
@@ -50,6 +59,7 @@ func TestRetryDeadLettersReplaysAReactorsLetterThroughTheEngine(t *testing.T) {
 	engine := consumers.NewEngine(store, nil)
 	r := &replayable{fail: true}
 	engine.Register(r)
+	engine.Register(plain{})
 	s := &State{Store: store, Engine: engine} // no FnRuntime: a Go host's reactors alone
 
 	pending, err := store.DeadLetters(ctx, false)
@@ -80,8 +90,16 @@ func TestRetryDeadLettersReplaysAReactorsLetterThroughTheEngine(t *testing.T) {
 	if got := byConsumer["reactor:gone"]; got.Resolved || !got.NotReplayed || got.Attempts != 1 || !strings.Contains(got.Error, "no consumer") {
 		t.Fatalf("a letter whose reactor does not run here: %+v", got)
 	}
+	if got := byConsumer["extcall:notify"]; got.Resolved || !got.NotReplayed || got.Attempts != 1 || !strings.Contains(got.Error, "does not set events aside") {
+		t.Fatalf("a letter whose consumer runs here and keeps no letters to replay: %+v", got)
+	}
 	left, _ := store.DeadLetters(ctx, false)
-	if len(left) != 1 || left[0].Consumer != "reactor:gone" || left[0].Attempts != 1 || left[0].Error != "boom" {
-		t.Fatalf("left as it was, its own cause kept: %+v", left)
+	if len(left) != 2 {
+		t.Fatalf("left as they were: %+v", left)
+	}
+	for _, dl := range left {
+		if dl.Attempts != 1 || dl.Error != "boom" {
+			t.Fatalf("left as it was, its own cause kept: %+v", dl)
+		}
 	}
 }

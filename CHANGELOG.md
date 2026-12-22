@@ -3,6 +3,26 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased
+
+### Notes on v0.41.0, corrected
+
+- The "Not yet released" line under v0.41.0's heading was left in at the tag; v0.41.0 was released with dotnetcqrs
+  v0.57.0 on 2026-12-22.
+- The hold's known limit is wider than v0.41.0's notes say. A later reaction to a stream is held only once the earlier
+  one has failed in this process: whenever the earlier reactor has not yet reached its event (it is behind, still
+  retrying an earlier event for up to the retry time; the two events arrive in one pass; or after a restart, since a
+  reaction still being retried is known only in memory), the later reaction is not held and may apply first. A letter
+  already kept holds always, across restarts too. A reaction waiting behind one still being retried learns that it
+  applied on its own retry gap, up to five minutes later, not at once. (The hub's retrospective of 2026-12-22, "the
+  dead-letter release".)
+
+### Tests
+
+- A replay of a letter whose consumer runs in the process but keeps no letters to replay (the outbound caller's) is
+  left as it was, beside one whose consumer is gone (`adminapi/deadletter_reactor_test.go`); fails with that half
+  taken out.
+
 ## v0.41.0 — a reaction that keeps failing is kept as a dead letter, and its reactor goes on; a later reaction to its stream waits behind it
 
 Not yet released: dotnetcqrs builds the same (the hub's QUESTIONS GM4 and GM5), and the two are released together.
