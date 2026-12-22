@@ -59,13 +59,13 @@ func TestAnEmptyThenPassesOnlyWhenNothingIsRecorded(t *testing.T) {
 		byID[r.ScenarioID] = r
 	}
 	for name, results := range map[string]map[string]ScenarioResult{"js": byID, "go": goVerify(t, doc, mapped, "")} {
-		if r := results["means-nothing"]; !r.Passed || !strings.Contains(r.Detail, "nothing recorded") {
+		if r := resultOf(t, results, "means-nothing"); !r.Passed || !strings.Contains(r.Detail, "nothing recorded") {
 			t.Errorf("%s: accepted with nothing recorded should pass, and say so: %+v", name, r)
 		}
-		if r := results["records-something"]; r.Passed || !strings.Contains(r.Detail, "FormOpened") {
+		if r := resultOf(t, results, "records-something"); r.Passed || !strings.Contains(r.Detail, "FormOpened") {
 			t.Errorf("%s: a command that records an event fails an empty then, naming it: %+v", name, r)
 		}
-		if r := results["is-refused"]; r.Passed || !strings.Contains(r.Detail, "refused") {
+		if r := resultOf(t, results, "is-refused"); r.Passed || !strings.Contains(r.Detail, "refused") {
 			t.Errorf("%s: a refusal fails an empty then: %+v", name, r)
 		}
 	}

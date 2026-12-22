@@ -1,27 +1,17 @@
 package emschema
 
 import (
-	"encoding/json"
+	"regexp"
 	"testing"
 )
 
-// SchemaVersion is the embedded schema copy's own default, so an export
-// declares the generation the import checks against. The mark stayed at
-// 6.2.0 while the copy was 6.3.0 (hub LATER, found 2026-12-05), and at 6.4.0
-// when the release harness's bump brought 6.4.1: a bump moves the copy, and
-// this test then names the mark to move with it.
-func TestSchemaVersionIsTheCopysDefault(t *testing.T) {
-	var s struct {
-		Properties struct {
-			Version struct {
-				Default string `json:"default"`
-			} `json:"eventModelingSchemaVersion"`
-		} `json:"properties"`
-	}
-	if err := json.Unmarshal(embeddedSchema, &s); err != nil {
-		t.Fatal(err)
-	}
-	if s.Properties.Version.Default != SchemaVersion {
-		t.Fatalf("the embedded schema's default is %q, SchemaVersion %q: move the mark with the copy", s.Properties.Version.Default, SchemaVersion)
+// SchemaVersion is read from the embedded schema copy's own default (from
+// v0.39.0), so an export declares the generation the import checks against,
+// and a bump of the copy moves it. It replaced a constant that stayed behind
+// its copy twice (hub LATER, found 2026-12-05 and at 6.4.1). What is left to
+// check is that the read gives a version.
+func TestSchemaVersionIsReadFromTheCopy(t *testing.T) {
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(SchemaVersion) {
+		t.Fatalf("SchemaVersion %q, read from the embedded schema's default, is not a version", SchemaVersion)
 	}
 }

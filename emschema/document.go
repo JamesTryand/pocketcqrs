@@ -817,9 +817,29 @@ type Hotspot struct {
 // event field's type, and refuses personal data at either end.
 //
 // 6.4.1 (no structural change: a scenario's field named null means unset)
-// was vendored on 2026-12-19. TestSchemaVersionIsTheCopysDefault keeps this
-// mark at the copy's default.
-const SchemaVersion = "6.4.1"
+// was vendored on 2026-12-19.
+//
+// From v0.39.0 the mark is read from the embedded copy's own default, so a
+// bump of the copy moves it: it stayed behind its copy twice (6.2.0 under
+// 6.3.0, 6.4.0 under 6.4.1) while it was a constant kept equal by a test.
+var SchemaVersion = embeddedSchemaVersion()
+
+// embeddedSchemaVersion is the default the embedded schema gives
+// eventModelingSchemaVersion. The copy is part of the build, so a copy without
+// one is a broken build, and it stops at start rather than exporting no mark.
+func embeddedSchemaVersion() string {
+	var s struct {
+		Properties struct {
+			Version struct {
+				Default string `json:"default"`
+			} `json:"eventModelingSchemaVersion"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(embeddedSchema, &s); err != nil || s.Properties.Version.Default == "" {
+		panic(fmt.Sprintf("emschema: the embedded schema gives eventModelingSchemaVersion no default (%v)", err))
+	}
+	return s.Properties.Version.Default
+}
 
 // Slice patterns and scenario kinds, as the v2 schema defines them.
 const (

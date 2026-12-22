@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/jamestryand/pocketcqrs/pocketcqrs-dashboard/live"
 )
 
 // TestDashboardBrowsing walks every read-only page against a real backend.
@@ -56,11 +58,9 @@ func TestDashboardBrowsing(t *testing.T) {
 // carries a trigger, the fragment is a fragment, and it renders its own
 // trigger, which keeps it live after its first swap. Since v0.37.0 the
 // trigger is the page's change event, raised when the engine moves (the page
-// follows /live/catalog), not a two-second timer: liveTrigger is the
-// dashboard's livePoll.
-// liveTrigger is pocketcqrs-dashboard's livePoll (server.go), which this
-// package cannot import.
-const liveTrigger = "changed from:body"
+// follows /live/catalog), not a two-second timer: live.Trigger, the
+// dashboard's own value, imported so the two cannot drift.
+const liveTrigger = live.Trigger
 
 func TestDashboardLiveFragments(t *testing.T) {
 	h := startBackend(t, nil)

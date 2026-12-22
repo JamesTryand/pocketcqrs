@@ -70,7 +70,7 @@ func TestHostModeRunsTheHostsHooks(t *testing.T) {
 	wrong := hostResults(t, "examples/conditional-outcomes.json", map[string]string{
 		"refund.hand.js": "function RequestRefundOutcome0(state, command) { return false; }\n",
 	})
-	if r := wrong["refund-over-threshold"]; r.Passed || r.Hand {
+	if r := resultOf(t, wrong, "refund-over-threshold"); r.Passed || r.Hand {
 		t.Errorf("a hook that never flags: passed=%v hand=%v: %s", r.Passed, r.Hand, r.Detail)
 	}
 }

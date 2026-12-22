@@ -100,11 +100,11 @@ func TestCallerScenariosRunTheGeneratedRule(t *testing.T) {
 				byID[r.ScenarioID] = r
 			}
 			for _, id := range []string{"supervisor", "own", "lead", "lead-param-ignored", "mine", "no-caller"} {
-				if r, ok := byID[id]; !ok || !r.Passed {
+				if r := resultOf(t, byID, id); !r.Passed {
 					t.Errorf("%s should pass: %+v", id, r)
 				}
 			}
-			if r := byID["wrong"]; r.Passed {
+			if r := resultOf(t, byID, "wrong"); r.Passed {
 				t.Errorf("a caller shown rows the rule withholds must fail: %+v", r)
 			}
 		})

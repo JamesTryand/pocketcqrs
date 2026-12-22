@@ -30,8 +30,23 @@ All notable changes to PocketCQRS. Format loosely follows
   import` and `schema verify` now say "command X declares outcomes, but none names Y: the generated code never
   records it". (Hub LATER, "Verify warns again for an event no declared outcome names".)
 
+### Changed
+
+- **`emschema.SchemaVersion` is read from the embedded schema copy's own default**, not written as a constant kept
+  equal by a test. A bump of the copy moves it: the constant stayed behind its copy twice (6.2.0 under 6.3.0, 6.4.0
+  under 6.4.1). It is a `var` now; nothing in this module used it as a constant. (Hub LATER, "pocketcqrs, from its
+  v0.38.0 retrospective", change 2.)
+- **The dashboard's live trigger has one home**, package `pocketcqrs-dashboard/live`, which the dashboard and the
+  smoke suite both import; the smoke suite's copy could drift. (The same row, change 1's construction.)
+
 ### Tests
 
+- **emschema's tests look a scenario's result up through `resultOf`, which fails when the scenario did not run.** A
+  missing result read as the zero value, not passed, so a test expecting a refusal passed having checked nothing; a
+  lookup of an id no scenario has now fails ("the scenario "wrongx" was not run (ran: ...)", planted). It replaces the
+  per-test checks 009e3f6 added. (The same row, change 5.)
+- **The lost-answer test checks the save too**: once answers can be saved again, the answer read from the log is
+  saved, and the next retry is answered from it (dropping that save fails the test, planted). (The same row, change 6.)
 - **The tests that build a generated module fetch what the module cache lacks.** scaffold's Go tests and the smoke
   suite's Go consumer ran `go mod tidy` with module lookup turned off (`GOPROXY=off`), so they passed only where the
   cache already held every module the generated code needs. From empty module and build caches (Go 1.25.5, as CI

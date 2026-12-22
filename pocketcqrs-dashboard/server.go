@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/jamestryand/pocketcqrs/pocketcqrs-dashboard/live"
 )
 
 // authCookieName carries the PocketBase superuser token. HttpOnly (the
@@ -32,21 +34,9 @@ var pages = []string{
 	"aggregates", "streams", "stream", "events", "consumers", "system", "functions", "scaffold",
 }
 
-// livePoll is the hx-trigger of every self-refreshing panel, held in one place so a page and the fragment that
-// replaces it cannot disagree. Since v0.37.0 (venture-overview hub QUESTIONS CZ item 4) it is an event, not an
-// interval: the page follows GET /live/catalog, which relays the backend's catalog live route, and each push fires
-// `changed` on the body, so a panel reads again only when the engine has moved. Before, every panel read every 2
-// seconds whatever happened (polling: cqrs-patterns rule 11). What follows was the reasoning for that interval:
-//
-// Both live panels are catalog-backed, and the catalog re-derives its log
-// statistics on each call, so this is deliberately one dial rather than a
-// per-panel guess — measured at ~4ms per fragment (dashboard + backend round
-// trip, 20 requests) on the DASH.4 smoke instance, which two seconds carries
-// comfortably. htmx 4 has no "stop polling" status code (2.x's 286 is
-// gone from the 4.0.0-beta6 build): polling stops because the swapped-in
-// element carries no hx-trigger, which is why every polled fragment renders
-// its own trigger attributes.
-const livePoll = "changed from:body"
+// livePoll is the hx-trigger of every self-refreshing panel: live.Trigger, held in one package so a page, the
+// fragment that replaces it and the smoke suite cannot disagree (the reasoning is there).
+const livePoll = live.Trigger
 
 type server struct {
 	backend    *BackendClient

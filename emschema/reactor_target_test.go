@@ -175,14 +175,14 @@ func TestVerifyChecksWhereAnAutomationsCommandGoes(t *testing.T) {
 		byID[r.ScenarioID] = r
 	}
 	for _, id := range []string{"ships", "raises", "credits"} {
-		if r := byID[id]; !r.Passed {
+		if r := resultOf(t, byID, id); !r.Passed {
 			t.Errorf("%s: %+v", id, r)
 		}
 	}
-	if r := byID["wrong-customer"]; r.Passed || !strings.Contains(r.Detail, `customerId "c1"`) || !strings.Contains(r.Detail, `customerId "c2"`) {
+	if r := resultOf(t, byID, "wrong-customer"); r.Passed || !strings.Contains(r.Detail, `customerId "c1"`) || !strings.Contains(r.Detail, `customerId "c2"`) {
 		t.Errorf("a command sent to another customer than the trigger names must fail, naming both: %+v", r)
 	}
-	if r := byID["no-trigger"]; r.Passed || !strings.Contains(r.Detail, "gives none of its trigger events") {
+	if r := resultOf(t, byID, "no-trigger"); r.Passed || !strings.Contains(r.Detail, "gives none of its trigger events") {
 		t.Errorf("an automation scenario without its trigger must fail: %+v", r)
 	}
 }

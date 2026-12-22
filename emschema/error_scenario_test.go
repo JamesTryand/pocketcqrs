@@ -54,10 +54,10 @@ func TestErrorScenarioPassesOnlyOnItsOwnMessage(t *testing.T) {
 	for _, r := range results {
 		byID[r.ScenarioID] = r
 	}
-	if r := byID["its-own-refusal"]; !r.Passed {
+	if r := resultOf(t, byID, "its-own-refusal"); !r.Passed {
 		t.Errorf("refused with the scenario's own message, so it passes: %+v", r)
 	}
-	r := byID["another-refusal"]
+	r := resultOf(t, byID, "another-refusal")
 	if r.Passed {
 		t.Fatalf("refused for another reason, so it fails: %+v", r)
 	}

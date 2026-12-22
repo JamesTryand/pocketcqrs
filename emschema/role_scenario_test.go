@@ -102,13 +102,13 @@ func TestScenarioRoleRequiredRoleDoesNotAdmitIsRefused(t *testing.T) {
 		"then": { "error": { "message": "not authorized to issue ApproveLoanRequest on loanRequest" } }
 	}`)
 	results := verifyJSON(t, doc)
-	if r := results["member-cannot-approve"]; !r.Passed || r.Detail != "refused by the command's authorization: not authorized to issue ApproveLoanRequest on loanRequest" {
+	if r := resultOf(t, results, "member-cannot-approve"); !r.Passed || r.Detail != "refused by the command's authorization: not authorized to issue ApproveLoanRequest on loanRequest" {
 		t.Errorf("member-cannot-approve: passed=%v: %s", r.Passed, r.Detail)
 	}
 	// without a role the volunteer holds the required role, as before 4.1.0;
 	// the coordinator's role is admitted
 	for _, id := range []string{"branch-volunteer-approves", "coordinator-approves-at-any-branch"} {
-		if r := results[id]; !r.Passed {
+		if r := resultOf(t, results, id); !r.Passed {
 			t.Errorf("%s: %s", id, r.Detail)
 		}
 	}
@@ -136,7 +136,7 @@ func TestScenarioRoleFieldGatedRoleChecksOnlyWhenItsConditionApplies(t *testing.
 	}`)
 	results := verifyJSON(t, doc)
 	for _, id := range []string{"member-long-loan-refused", "coordinator-long-loan", "member-short-loan"} {
-		if r := results[id]; !r.Passed {
+		if r := resultOf(t, results, id); !r.Passed {
 			t.Errorf("%s: %s", id, r.Detail)
 		}
 	}

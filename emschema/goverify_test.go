@@ -3,12 +3,32 @@ package emschema
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
 
 // goVerify runs doc's scenarios against Go code, built against this
 // checkout.
+// resultOf is scenario id's result, and fails the test when the scenario did
+// not run: a missing result reads as the zero value, not passed, so a test
+// expecting a refusal would pass having checked nothing (the v0.38.0
+// retrospective, which found the row-key test doing so). Every test looks a
+// result up by id through it.
+func resultOf(t *testing.T, results map[string]ScenarioResult, id string) ScenarioResult {
+	t.Helper()
+	r, ok := results[id]
+	if !ok {
+		ids := make([]string, 0, len(results))
+		for k := range results {
+			ids = append(ids, k)
+		}
+		sort.Strings(ids)
+		t.Fatalf("the scenario %q was not run (ran: %s)", id, strings.Join(ids, ", "))
+	}
+	return r
+}
+
 func goVerify(t *testing.T, doc *Document, mapped *Mapped, host string) map[string]ScenarioResult {
 	t.Helper()
 	root, err := filepath.Abs("..")
@@ -88,7 +108,7 @@ func TestGoVerifyHost(t *testing.T) {
 		}
 	}
 	results := goVerify(t, doc, mapped, host)
-	if r := results["refund-over-threshold"]; !r.Passed || r.Hand {
+	if r := resultOf(t, results, "refund-over-threshold"); !r.Passed || r.Hand {
 		t.Errorf("the host's hook: passed=%v hand=%v: %s", r.Passed, r.Hand, r.Detail)
 	}
 	for id, r := range results {
@@ -136,15 +156,15 @@ func TestGoVerifyRowsPerListItem(t *testing.T) {
 func TestGoVerifyCommandScope(t *testing.T) {
 	doc, mapped := loadMapped(t, fixture(t, "examples/state-ownership.json"))
 	results := goVerify(t, doc, mapped, "")
-	if r := results["branch-volunteer-approves"]; !r.Passed {
+	if r := resultOf(t, results, "branch-volunteer-approves"); !r.Passed {
 		t.Errorf("branch-volunteer-approves: %s", r.Detail)
 	}
-	if r := results["volunteer-at-another-branch-is-refused"]; !r.Passed ||
+	if r := resultOf(t, results, "volunteer-at-another-branch-is-refused"); !r.Passed ||
 		!strings.Contains(r.Detail, "refused by the command's authorization") {
 		t.Errorf("volunteer-at-another-branch-is-refused: passed=%v: %s", r.Passed, r.Detail)
 	}
 	// schema 4.1.0 when.role: the coordinator's role bypasses the scope
-	if r := results["coordinator-approves-at-any-branch"]; !r.Passed {
+	if r := resultOf(t, results, "coordinator-approves-at-any-branch"); !r.Passed {
 		t.Errorf("coordinator-approves-at-any-branch: %s", r.Detail)
 	}
 }
@@ -167,7 +187,7 @@ const piiViewDoc = `{"eventModelingSchemaVersion":"3.17.0","id":"p","name":"P",
 
 func TestGoVerifyRevealsPersonalData(t *testing.T) {
 	doc, mapped := loadMapped(t, writeDoc(t, piiViewDoc))
-	if r := goVerify(t, doc, mapped, "")["plain"]; !r.Passed {
+	if r := resultOf(t, goVerify(t, doc, mapped, ""), "plain"); !r.Passed {
 		t.Fatalf("%s", r.Detail)
 	}
 }

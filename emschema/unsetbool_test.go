@@ -28,8 +28,8 @@ func TestUnsetBoolReadsFalse(t *testing.T) {
 	results := verifyDoc(t, unsetBoolDoc)
 	want := map[string]bool{"unset-false": true, "unset-not-true": false, "unset-not-empty": false}
 	for id, pass := range want {
-		if results[id].Passed != pass {
-			t.Errorf("%s: passed=%v, want %v (%s)", id, results[id].Passed, pass, results[id].Detail)
+		if r := resultOf(t, results, id); r.Passed != pass {
+			t.Errorf("%s: passed=%v, want %v (%s)", id, r.Passed, pass, r.Detail)
 		}
 	}
 }

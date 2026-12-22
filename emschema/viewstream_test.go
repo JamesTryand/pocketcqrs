@@ -21,9 +21,7 @@ func TestViewScenarioEventsKeepTheirOwnStream(t *testing.T) {
 		t.Fatal("the document was not changed as the test needs")
 	}
 	js := verifyDoc(t, body)
-	if r, ok := js["two-awards"]; !ok {
-		t.Fatalf("JS: the scenario two-awards was not run (%d results)", len(js))
-	} else if r.Passed {
+	if r := resultOf(t, js, "two-awards"); r.Passed {
 		t.Errorf("JS: a read model keyed by stream must not pass a scenario with two awards on one stream: %s", r.Detail)
 	}
 	doc, err := Load(writeDoc(t, body))
@@ -35,9 +33,7 @@ func TestViewScenarioEventsKeepTheirOwnStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	goRes := goVerify(t, doc, mapped, "")
-	if r, ok := goRes["two-awards"]; !ok {
-		t.Fatalf("Go: the scenario two-awards was not run (%d results)", len(goRes))
-	} else if r.Passed {
+	if r := resultOf(t, goRes, "two-awards"); r.Passed {
 		t.Errorf("Go: a read model keyed by stream must not pass a scenario with two awards on one stream: %s", r.Detail)
 	}
 }

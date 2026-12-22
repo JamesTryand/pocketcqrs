@@ -30,6 +30,34 @@ func loseSaves(t *testing.T, idemPath string) {
 	}
 }
 
+// keepSaves undoes loseSaves: answers are saved again, as after a restart.
+func keepSaves(t *testing.T, idemPath string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+idemPath+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`DROP TRIGGER lose_save`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// savedAnswers counts the answers the idempotency store holds.
+func savedAnswers(t *testing.T, idemPath string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+idemPath+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM idempotency_keys`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // G7 at the set point: the command applied, its answer not saved. A retry
 // under the same key is answered from the log, the first 200 verbatim, and
 // nothing is decided again (before v0.38.0 it was decided again, and Grant
@@ -62,6 +90,24 @@ func TestContractAnswersFromTheLogWhenTheAnswerWasLost(t *testing.T) {
 	accepted(t, other)
 	if bytes.Equal(other.body, first.body) || streamLen(t, p, "e1") != 2 {
 		t.Fatalf("a different request under the same key must be decided, not replayed: %s", other.body)
+	}
+	// once answers can be saved again, the answer read from the log is saved,
+	// so the next retry is answered from the saved answer (the v0.38.0
+	// retrospective, change 6: the test showed the log read, never the save)
+	keepSaves(t, p.idemPath)
+	if n := savedAnswers(t, p.idemPath); n != 0 {
+		t.Fatalf("no answer was saved while saves failed, yet %d are", n)
+	}
+	fromLog := p.post("entitlement/e1/Grant", `{}`, "Idempotency-Key", key)
+	accepted(t, fromLog)
+	if n := savedAnswers(t, p.idemPath); n != 1 {
+		t.Fatalf("the answer read from the log must be saved: %d saved", n)
+	}
+	fromSaved := p.post("entitlement/e1/Grant", `{}`, "Idempotency-Key", key)
+	accepted(t, fromSaved)
+	if !bytes.Equal(fromLog.body, first.body) || !bytes.Equal(fromSaved.body, first.body) || streamLen(t, p, "e1") != 2 {
+		t.Fatalf("each retry must be the first 200 verbatim, deciding nothing:\n first %s\n log   %s\n saved %s",
+			first.body, fromLog.body, fromSaved.body)
 	}
 }
 

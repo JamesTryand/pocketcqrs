@@ -555,8 +555,11 @@ lower-camel convention (`Order` → `order`).
 
 ## Schema version
 
-This project reads **schema 6.4.1** documents, and an export declares it.
-6.4.1 changes no shape: a scenario's field named `null` means unset (verify).
+This project reads documents of its vendored schema copy's version
+(`emschema/schema/eventmodeling.schema.json`), and an export declares it: from
+v0.39.0 the mark (`emschema.SchemaVersion`) is read from the copy's own default,
+so the two cannot differ. 6.4.2 changes the coordinating document only (0.4.0,
+above). 6.4.1 changes no shape: a scenario's field named `null` means unset (verify).
 6.4.0 is additive: an outcome's `set` may copy a field of the state or the
 command (Outcomes, above). 6.3.0 is additive: a read model's `public`
 (above). 6.2.0 is additive: a scenario accepted with nothing recorded (above); a
