@@ -235,6 +235,32 @@ func TestDeclaredOutcomesNeedNoRule(t *testing.T) {
 	}
 }
 
+// TestAnEventNoOutcomeNamesIsWarned: declared outcomes are the only way the
+// generated code records an event, so a command whose outcomes name only some
+// of its events is warned about, naming each event left out (hub LATER: v0.38.0
+// warned only for a command declaring no outcomes).
+func TestAnEventNoOutcomeNamesIsWarned(t *testing.T) {
+	d := Domain{
+		Aggregate: "payment",
+		Commands: []Command{{
+			Name: "ReceivePayment",
+			Events: []Event{{Name: "PaymentReceived", NoFields: true}, {Name: "PaymentHeld", NoFields: true},
+				{Name: "PaymentRefunded", NoFields: true}},
+			Outcomes: []Outcome{{Events: []string{"PaymentReceived"}}},
+		}},
+	}
+	var got []string
+	for _, w := range d.Warnings() {
+		if strings.Contains(w, "ReceivePayment") && strings.Contains(w, "never records") {
+			got = append(got, w)
+		}
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "PaymentHeld, PaymentRefunded") ||
+		strings.Contains(got[0], "PaymentReceived,") {
+		t.Fatalf("expected one warning naming PaymentHeld and PaymentRefunded only, got %v", d.Warnings())
+	}
+}
+
 // TestUnspecifiedPayloadIsWarned: "carries nothing" and "nobody said what it
 // carries" must not look alike. An explicit NoFields is what tells them
 // apart, and the difference is reported.

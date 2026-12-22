@@ -655,6 +655,29 @@ func (d Domain) Warnings() []string {
 				"command %q can result in %d different events (%s) and needs an outcome rule written in decide(); the generated code returns the first",
 				c.Name, len(c.Events), strings.Join(names, ", ")))
 		}
+		// declared outcomes are the only way the generated code records an
+		// event, so one no outcome names is never recorded (hub LATER: v0.38.0
+		// warned only for a command declaring no outcomes, and the payments
+		// scratch model with two of its outcomes removed passed in silence)
+		if len(c.Outcomes) > 0 {
+			named := map[string]bool{}
+			for _, o := range c.Outcomes {
+				for _, e := range o.Events {
+					named[e] = true
+				}
+			}
+			var unnamed []string
+			for _, e := range c.Events {
+				if !named[e.Name] {
+					unnamed = append(unnamed, e.Name)
+				}
+			}
+			if len(unnamed) > 0 {
+				out = append(out, fmt.Sprintf(
+					"command %q declares outcomes, but none names %s: the generated code never records it; name it in an outcome, or take it off the command",
+					c.Name, strings.Join(unnamed, ", ")))
+			}
+		}
 	}
 
 	// a projection over events this aggregate does not produce is legitimate

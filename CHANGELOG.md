@@ -21,6 +21,15 @@ All notable changes to PocketCQRS. Format loosely follows
   QUESTIONS GI1, the framework chosen by the user, 2026-12-22). A carrier must treat `ErrNoSequence` as a dead letter,
   not a drop: pocketcqrs-extensions' ingest does from its next release.
 
+### Fixed
+
+- **Verify warns again for an event no declared outcome names.** Declared outcomes are the only way the generated code
+  records an event, so a command whose outcomes name only some of its events never records the rest. v0.37.0 warned
+  for every command that may record several events; v0.38.0 warned only when a command declared no outcomes, so a
+  partial set passed in silence (the payments scratch model with two outcomes removed passed 77 of 77). `schema
+  import` and `schema verify` now say "command X declares outcomes, but none names Y: the generated code never
+  records it". (Hub LATER, "Verify warns again for an event no declared outcome names".)
+
 ### Tests
 
 - **The tests that build a generated module fetch what the module cache lacks.** scaffold's Go tests and the smoke
