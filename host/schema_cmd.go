@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -214,8 +215,20 @@ func systemEdges(cmd *cobra.Command, docPath string, doc *emschema.Document, opt
 		cmd.Printf("Edges of %q in %q: %d in, %d published event(s)", se.System, se.Architecture, len(se.In), len(se.Out))
 		cmd.Println()
 		for _, in := range se.In {
+			idFrom := in.TargetField
+			if len(in.TargetFields) > 0 {
+				idFrom = strings.Join(in.TargetFields, " + ")
+			}
 			cmd.Printf("  in  %s: %s %s v%d -> %s on %s, its id from %s\n", in.ID, in.FromSystem, in.FromEvent,
-				in.FromVersion, in.Command, in.Aggregate, in.TargetField)
+				in.FromVersion, in.Command, in.Aggregate, idFrom)
+			derived := make([]string, 0, len(in.Derived))
+			for k := range in.Derived {
+				derived = append(derived, k)
+			}
+			sort.Strings(derived)
+			for _, k := range derived {
+				cmd.Printf("      %s takes the %s\n", k, in.Derived[k])
+			}
 		}
 		for _, o := range se.Out {
 			cmd.Printf("  out %s v%d (%s): only %s\n", o.Event, o.Version, o.EventType, strings.Join(o.Fields, ", "))

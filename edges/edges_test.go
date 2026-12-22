@@ -55,6 +55,80 @@ func TestTranslateMakesTheCommand(t *testing.T) {
 	}
 }
 
+// Coordinating document 0.4.0: a target id of several fields is their values
+// joined, each escaped, and an edge may derive the id and the sender's stream
+// position into command fields. The values are eventmodelschema's
+// architecture-check.test.js's and dotnetcqrs's, so the three join alike.
+var joined = In{ID: "member-becomes-borrower", FromSystem: "members", FromEvent: "member-joined", FromVersion: 1,
+	Aggregate: "borrower", Command: "RegisterBorrower", TargetFields: []string{"branchId", "memberId"},
+	Fields:  map[string]string{"branchId": "branchId"},
+	Derived: map[string]string{"borrowerId": DerivedTargetID, "joinedAt": DerivedSequence}}
+
+func TestATargetOfSeveralFieldsIsJoinedAndDerived(t *testing.T) {
+	m := Message{ID: "ev-1", System: "members", Event: "member-joined", Version: 1, Sequence: 4,
+		Data: map[string]any{"branchId": "north", "memberId": "m:1%"}}
+	_, id, cmd, err := joined.Translate(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "north:m%3A1%25" || string(cmd.Payload) != `{"borrowerId":"north:m%3A1%25","branchId":"north","joinedAt":4}` {
+		t.Errorf("got %s %s", id, cmd.Payload)
+	}
+}
+
+func TestJoinedValuesNeverMakeOneID(t *testing.T) {
+	if a, b := JoinTarget([]string{"a:b", "c"}), JoinTarget([]string{"a", "b:c"}); a == b {
+		t.Errorf("two sets of values made one id: %s", a)
+	}
+	if a, b := JoinTarget([]string{"a%3Ab", "c"}), JoinTarget([]string{"a:b", "c"}); a == b {
+		t.Errorf("an escape written as a value made the escaped id: %s", a)
+	}
+	month := In{TargetFields: []string{"entitlementId", "period"}}
+	if _, id, _, err := month.Translate(Message{Data: map[string]any{"entitlementId": "s1:cus_a", "period": float64(202612)}}); err != nil || id != "s1%3Acus_a:202612" {
+		t.Errorf("a number is written plainly: got %q, %v", id, err)
+	}
+}
+
+func TestAMissingValueOfSeveralHasNoTarget(t *testing.T) {
+	_, _, _, err := joined.Translate(Message{Sequence: 1, Data: map[string]any{"branchId": "", "memberId": "m-1"}})
+	if !errors.Is(err, ErrNoTarget) {
+		t.Fatalf("want ErrNoTarget, got %v", err)
+	}
+}
+
+// A message from a sender too old to carry its position is never sent on
+// without it.
+func TestNoSequenceIsNotTranslated(t *testing.T) {
+	_, _, _, err := joined.Translate(Message{Data: map[string]any{"branchId": "north", "memberId": "m-1"}})
+	if !errors.Is(err, ErrNoSequence) {
+		t.Fatalf("want ErrNoSequence, got %v", err)
+	}
+	// an edge deriving none translates it as before
+	if _, _, _, err := in.Translate(Message{Data: map[string]any{"contactId": "c-1", "siteId": "x"}}); err != nil {
+		t.Fatalf("an edge without a derived sequence refused a message without one: %v", err)
+	}
+}
+
+// The message carries the source event's position in its own stream, never
+// the store's; a message without one still reads.
+func TestPublishCarriesTheStreamPosition(t *testing.T) {
+	ev := events.Event{ID: "ev-1", Type: "ContactCaptured", Position: 90, Sequence: 7,
+		Data: json.RawMessage(`{"contactId":"c-1","siteId":"hugo-demo"}`)}
+	m, _, err := Publish(out, ev)
+	if err != nil || m.Sequence != 7 {
+		t.Fatalf("got sequence %d (%v), want the stream's 7", m.Sequence, err)
+	}
+	raw, _ := json.Marshal(m)
+	var back Message
+	if err := json.Unmarshal(raw, &back); err != nil || back.Sequence != 7 {
+		t.Fatalf("the sequence did not cross: %s", raw)
+	}
+	var old Message
+	if err := json.Unmarshal([]byte(`{"id":"e","system":"s","event":"x","version":1,"data":{}}`), &old); err != nil || old.Sequence != 0 {
+		t.Fatalf("a message without a sequence: %+v, %v", old, err)
+	}
+}
+
 func TestNoTargetIsDropped(t *testing.T) {
 	_, _, _, err := in.Translate(Message{Data: map[string]any{"siteId": "x", "contactId": ""}})
 	if !errors.Is(err, ErrNoTarget) {

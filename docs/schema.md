@@ -422,7 +422,10 @@ pocketcqrs schema import model/commerce.eventmodel.json --lang go --out domain \
 
 - `edges.go`, in the wiring package: `EdgesIn` (each internal edge into this
   system: the source event at its version, the local aggregate and command,
-  the field the target stream id comes from, and the field mapping) and
+  the field the target stream id comes from, or the fields it joins
+  (`TargetFields`, coordinating document 0.4.0), the field mapping, and the
+  fields the edge derives (`Derived`: the target id it makes, or the source
+  event's position in its stream)) and
   `EdgesOut` (each public event an edge out of it starts from, with the
   fields its public marker lists (schema 6.2.0), or else only the fields some
   edge maps). Data only: package `edges` is what they mean
@@ -430,17 +433,29 @@ pocketcqrs schema import model/commerce.eventmodel.json --lang go --out domain \
 - **Each edge's `examples` run** against `edges.In.Translate`, after the
   sender's filter, and a failing one refuses the import: the checker
   (`architecture-check.js`) and this generator cannot disagree.
+- **A target id of several fields** (v0.39.0, coordinating document 0.4.0) is
+  their values joined by `:`, each with `%` written `%25` and `:` written
+  `%3A` (`edges.JoinTarget`), so two sets of values never make one id; one
+  field stays its value, unescaped. A missing or empty value leaves no target.
+- **Derived fields** (v0.39.0): `"derived": { "usageId": "targetId",
+  "statement": "sequence" }` puts the target id the edge makes, or the source
+  event's position in its own stream, into a command field (a string, an
+  integer). A message without a sequence, on an edge deriving it, is not
+  translated (`edges.ErrNoSequence`): its sender's runtime is older, and the
+  command is never sent without it.
 - **Refused:** a system document that is not the one the coordinating
   document names; an edge's event or command that is not public here; a
-  target id of several fields; a personal field on an edge or in an event's
-  published fields (carrying one is not built); and an edge reading a field
-  its event's marker does not list.
+  derived field the command lacks, of the wrong type, or mapped as well; an
+  example giving a sequence its edge does not derive, or none to one that does;
+  a personal field on an edge or in an event's published fields (carrying one
+  is not built); and an edge reading a field its event's marker does not list.
 - **No carrier is named.** The host gives the tables to one: with
   pocketcqrs-extensions' `federation`, `PublisherConfig.Edges = EdgesOut` on
   the sending system and `IngestConfig.Edges = EdgesIn` on the receiving one.
   Which carrier, its subjects and its credentials are surface tooling's.
 - What crosses is `edges.Message`, the architecture schema's `edgeMessage`:
-  the source event's id, system, event and public version, and only the
+  the source event's id, system, event and public version, its position in its
+  own stream (`sequence`, v0.39.0; never the store's position), and only the
   published fields. Not this store's own event record, so either runtime can be
   on either end.
 - **A message names its sender by the sender's document id** (v0.33.0,

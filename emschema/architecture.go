@@ -56,6 +56,9 @@ type ArchitectureEdge struct {
 	} `json:"to,omitempty"`
 	TargetID json.RawMessage   `json:"targetId,omitempty"`
 	Fields   map[string]string `json:"fields,omitempty"`
+	// Derived (0.4.0): command fields that take the target id the edge makes
+	// or the source event's position in its stream (edges.In.Derived).
+	Derived  map[string]string `json:"derived,omitempty"`
 	Examples []EdgeExample     `json:"examples,omitempty"`
 }
 
@@ -64,7 +67,10 @@ type ArchitectureEdge struct {
 type EdgeExample struct {
 	Name  string         `json:"name"`
 	Given map[string]any `json:"given"`
-	Then  struct {
+	// Sequence (0.4.0) is the source event's position in its stream, given
+	// exactly when the edge derives it.
+	Sequence int64 `json:"sequence,omitempty"`
+	Then     struct {
 		TargetID string         `json:"targetId"`
 		Fields   map[string]any `json:"fields"`
 	} `json:"then"`
@@ -255,7 +261,7 @@ func EdgesFor(a *Architecture, system string, doc *Document, docPath string, opt
 			refuse(e.ID, "command %q is not public here", e.To.Command)
 			continue
 		}
-		target, err := singleTarget(e.TargetID)
+		targets, err := targetFields(e.TargetID)
 		if err != nil {
 			refuse(e.ID, "%v", err)
 			continue
@@ -273,6 +279,33 @@ func EdgesFor(a *Architecture, system string, doc *Document, docPath string, opt
 				refuse(e.ID, "command %q has no field %q", e.To.Command, cf)
 			}
 		}
+		// (0.4.0) the fields the edge derives: the target id it makes (a
+		// string), the source event's position in its stream (an integer)
+		derivesSequence := false
+		for cf, what := range e.Derived {
+			f, ok := fieldOf(cmd.Fields, cf)
+			if !ok {
+				refuse(e.ID, "command %q has no field %q", e.To.Command, cf)
+				continue
+			}
+			if from, mapped := e.Fields[cf]; mapped {
+				refuse(e.ID, "%q is both mapped from %q and derived from the %s", cf, from, what)
+			}
+			want := ""
+			switch what {
+			case edges.DerivedTargetID:
+				want = "string"
+			case edges.DerivedSequence:
+				want, derivesSequence = "integer", true
+			default:
+				refuse(e.ID, "%q is derived from %q, which is neither %q nor %q", cf, what, edges.DerivedTargetID,
+					edges.DerivedSequence)
+				continue
+			}
+			if f.Type != want || (f.Cardinality != "" && f.Cardinality != "single") {
+				refuse(e.ID, "%q is %s, but the %s is one %s", cf, f.Type, what, want)
+			}
+		}
 		from, ok := senders[e.From.System]
 		if !ok {
 			id, err := a.documentID(e.From.System)
@@ -284,7 +317,12 @@ func EdgesFor(a *Architecture, system string, doc *Document, docPath string, opt
 		}
 		in := edges.In{ID: e.ID, FromSystem: from, FromEvent: e.From.Event, FromVersion: e.From.Version,
 			Aggregate: LowerFirst(scaffold.SanitizeName(agg)), Command: TypeName(cmd.Name, e.To.Command),
-			TargetField: target, Fields: e.Fields}
+			Fields: e.Fields, Derived: e.Derived}
+		if len(targets) == 1 {
+			in.TargetField = targets[0]
+		} else {
+			in.TargetFields = targets
+		}
 		se.In = append(se.In, in)
 
 		// the examples: what the sender publishes, translated here
@@ -292,9 +330,11 @@ func EdgesFor(a *Architecture, system string, doc *Document, docPath string, opt
 		for _, ex := range e.Examples {
 			r := EdgeExampleResult{Edge: e.ID, Name: ex.Name}
 			m := edges.Message{ID: "example", System: from, Event: e.From.Event, Version: e.From.Version,
-				Data: edges.Only(ex.Given, sent)}
+				Data: edges.Only(ex.Given, sent), Sequence: ex.Sequence}
 			id, fields, err := in.TranslateFields(m)
 			switch {
+			case ex.Sequence != 0 && !derivesSequence:
+				r.Detail = "it gives a sequence, which the edge does not derive"
 			case err != nil:
 				r.Detail = err.Error()
 			case id != ex.Then.TargetID:
@@ -391,8 +431,8 @@ func publishedBy(e ArchitectureEdge) []string {
 	for _, f := range e.Fields {
 		out = append(out, f)
 	}
-	if t, err := singleTarget(e.TargetID); err == nil {
-		out = append(out, t)
+	if ts, err := targetFields(e.TargetID); err == nil {
+		out = append(out, ts...)
 	}
 	return out
 }
@@ -422,16 +462,23 @@ func publishedFields(a *Architecture, system, event string, version int) []strin
 	return out
 }
 
-func singleTarget(raw json.RawMessage) (string, error) {
+// targetFields is the source event's field(s) an edge's target id is made of,
+// in order: one field, or (0.4.0) several, joined by edges.JoinTarget.
+func targetFields(raw json.RawMessage) ([]string, error) {
 	var one string
 	if err := json.Unmarshal(raw, &one); err == nil && one != "" {
-		return one, nil
+		return []string{one}, nil
 	}
 	var many []string
-	if err := json.Unmarshal(raw, &many); err == nil && len(many) == 1 {
-		return many[0], nil
+	if err := json.Unmarshal(raw, &many); err == nil && len(many) > 0 {
+		for _, f := range many {
+			if f == "" {
+				return nil, fmt.Errorf("the target id names an empty field")
+			}
+		}
+		return many, nil
 	}
-	return "", fmt.Errorf("a target id made of several fields is not translated yet: name one field")
+	return nil, fmt.Errorf("the target id names no field of the source event")
 }
 
 func fieldOf(fields []Field, name string) (Field, bool) {

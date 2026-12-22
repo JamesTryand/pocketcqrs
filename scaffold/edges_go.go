@@ -46,7 +46,17 @@ func GenerateGoEdges(pkg, architecture, system string, ins []edges.In, outs []ed
 		}
 		sort.Strings(keys)
 		fmt.Fprintf(&b, "\t{ID: %q, FromSystem: %q, FromEvent: %q, FromVersion: %d,\n", e.ID, e.FromSystem, e.FromEvent, e.FromVersion)
-		fmt.Fprintf(&b, "\t\tAggregate: %q, Command: %q, TargetField: %q,\n", e.Aggregate, e.Command, e.TargetField)
+		if len(e.TargetFields) > 0 {
+			// a target id of several fields (coordinating document 0.4.0)
+			quoted := make([]string, len(e.TargetFields))
+			for i, f := range e.TargetFields {
+				quoted[i] = fmt.Sprintf("%q", f)
+			}
+			fmt.Fprintf(&b, "\t\tAggregate: %q, Command: %q, TargetFields: []string{%s},\n", e.Aggregate, e.Command,
+				strings.Join(quoted, ", "))
+		} else {
+			fmt.Fprintf(&b, "\t\tAggregate: %q, Command: %q, TargetField: %q,\n", e.Aggregate, e.Command, e.TargetField)
+		}
 		fmt.Fprintf(&b, "\t\tFields: map[string]string{")
 		for i, k := range keys {
 			if i > 0 {
@@ -54,7 +64,25 @@ func GenerateGoEdges(pkg, architecture, system string, ins []edges.In, outs []ed
 			}
 			fmt.Fprintf(&b, "%q: %q", k, e.Fields[k])
 		}
-		fmt.Fprintf(&b, "}},\n")
+		b.WriteString("}")
+		if len(e.Derived) > 0 {
+			// the fields the edge derives (0.4.0): written only when there are
+			// some, so an edge without them is generated as before
+			derived := make([]string, 0, len(e.Derived))
+			for k := range e.Derived {
+				derived = append(derived, k)
+			}
+			sort.Strings(derived)
+			b.WriteString(",\n\t\tDerived: map[string]string{")
+			for i, k := range derived {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				fmt.Fprintf(&b, "%q: %q", k, e.Derived[k])
+			}
+			b.WriteString("}")
+		}
+		fmt.Fprintf(&b, "},\n")
 	}
 	fmt.Fprintf(&b, "}\n\n")
 	fmt.Fprintf(&b, "// EdgesOut are the public events this system publishes, each with only the\n")
