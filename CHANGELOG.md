@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased
+## v0.42.0 — a failing reaction holds only its own stream, and streams keep event order
 
 ### Changed
 
