@@ -10,6 +10,78 @@ import (
 	"testing"
 )
 
+// v0.42.0, on a real server (the venture hub's QUESTIONS GO1 (b) and GP1 (b)):
+// a grant that fails is retried; the refund's revoke, made by another reactor
+// loaded before it, waits; another buyer's grant goes on meanwhile; mended,
+// the grant and then the revoke apply. Nothing becomes a dead letter.
+func TestARevokeNeverOvertakesItsGrantOnARealServer(t *testing.T) {
+	entitlement := func(poisoned string) string {
+		return `//@trigger decider entitlement
+//@handles Granted Revoked Poisoned
+function initialState() { return { live: false }; }
+function decide(command, state) {
+  if (command.name === 'Poison') { return [{ type: 'Poisoned', data: {} }]; }
+  if (command.name === 'Revoke' && !state.live) { throw 'entitlement does not exist'; }
+  return [{ type: command.name === 'Grant' ? 'Granted' : 'Revoked', data: {} }];
+}
+function evolve(state, event) {
+  if (event.type === 'Poisoned') { ` + poisoned + ` }
+  return { live: event.type === 'Granted' };
+}
+`
+	}
+	reactor := func(event, command string) string {
+		return "//@trigger reactor " + event + "\n//@dispatches entitlement/" + command +
+			"\nfunction reactTo(event) { return [{ aggregate: 'entitlement', id: event.aggregateId, command: '" + command + "', payload: {} }]; }\n"
+	}
+	h := startBackendFlags(t, map[string]string{
+		"entitlement.js": entitlement("throw new Error('cannot fold Poisoned');"),
+		"purchase.js": `//@trigger decider purchase
+//@handles Paid Refunded
+function initialState() { return {}; }
+function decide(command, state) { return [{ type: command.name === 'Pay' ? 'Paid' : 'Refunded', data: {} }]; }
+function evolve(state, event) { return state; }
+`,
+		"arevoke.js": reactor("Refunded", "Revoke"),
+		"grant.js":   reactor("Paid", "Grant"),
+	}, "--cqrsReactionRetryFor", "10m")
+	stream := func(id string) string {
+		var feed struct {
+			Events []struct {
+				Type string `json:"type"`
+			} `json:"events"`
+		}
+		h.apiOK(http.MethodGet, "/api/cqrs/events?aggregate=entitlement&aggregateId="+id, nil, &feed)
+		var got []string
+		for _, e := range feed.Events {
+			got = append(got, e.Type)
+		}
+		return strings.Join(got, ",")
+	}
+
+	h.command("entitlement", "b1", "Poison", map[string]string{})
+	h.command("purchase", "b1", "Pay", map[string]string{})
+	h.command("purchase", "b1", "Refund", map[string]string{})
+	h.command("purchase", "b2", "Pay", map[string]string{})
+	eventually(t, "another buyer's grant applied while the first is retried", func() bool { return stream("b2") == "Granted" })
+	if got := stream("b1"); got != "Poisoned" {
+		t.Fatalf("b1's grant fails, its revoke waits: %s", got)
+	}
+
+	h.setMode("maintenance")
+	h.apiOK(http.MethodPut, "/api/cqrs/admin/functions/entitlement.js", jsonBody(map[string]string{"source": entitlement("return { live: false };")}), nil)
+	h.reload()
+	h.setMode("running")
+	eventually(t, "mended, the grant then the revoke", func() bool { return stream("b1") == "Poisoned,Granted,Revoked" })
+	var letters struct {
+		DeadLetters []json.RawMessage `json:"deadLetters"`
+	}
+	h.apiOK(http.MethodGet, "/api/cqrs/deadletters", nil, &letters)
+	if len(letters.DeadLetters) != 0 {
+		t.Fatalf("nothing for a person to do: %s", letters.DeadLetters)
+	}
+}
+
 // v0.41.0, on a real server (the venture hub's QUESTIONS GM1 and GM4 (b)): a
 // reaction that keeps failing is kept as a dead letter after
 // --cqrsReactionRetryFor, holding its target stream; a later reaction to the

@@ -56,6 +56,32 @@ func orderEngine(store *events.Store, d Dispatcher, reactors ...Reactor) *consum
 	return engine
 }
 
+// unreadable is entitlements whose applied check fails for the streams listed.
+type unreadable struct {
+	*entitlements
+	blind map[string]bool
+}
+
+func (d *unreadable) CommandApplied(_ context.Context, _, id, _ string, _ int64) (bool, error) {
+	if d.blind[id] {
+		return false, errors.New("the log cannot be read")
+	}
+	return false, nil
+}
+
+// Every way a reaction can fail names its stream: one whose applied check
+// fails holds it too, for its own reactor's later reactions as for others'.
+func TestAFailedAppliedCheckHoldsTheStream(t *testing.T) {
+	store := holdsStore(t, 2)
+	d := &unreadable{newEntitlements(), map[string]bool{"e1": true}}
+	engine := orderEngine(store, d, fixed{name: "both", at: map[int64][]Reaction{1: command("Grant", "e1")}})
+	_ = engine.RunOnce(context.Background())
+	d.blind = nil // it can be read again before the grant's next try
+	engine.Register(through(fixed{name: "revoke", at: map[int64][]Reaction{2: command("Revoke", "e1")}}, d))
+	_ = engine.RunOnce(context.Background())
+	wantNoOvertaking(t, d.entitlements)
+}
+
 func wantNoOvertaking(t *testing.T, d *entitlements) {
 	t.Helper()
 	for _, l := range d.log {

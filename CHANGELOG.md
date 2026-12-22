@@ -31,6 +31,13 @@ All notable changes to PocketCQRS. Format loosely follows
 ### Known
 
 - A reactor added later starts at the beginning of the log, and the others wait while it catches up.
+- What is being retried is shown only in the log: the consumer reads `current`, `deadletter list` does not list it and
+  no metric counts it, for up to the retry time.
+- Two reactors' reactions to one stream from the same event never wait on each other, as before.
+- An event with several reactions is retried whole: one its target refused is sent again, and may be accepted then. Those
+  applied are skipped. A generated reactor makes one reaction per event.
+- A consumer of your own that fails without `consumers.Hold` names no stream, so nothing waits behind it, and its own
+  later events go on; before, it stopped on the event. A Go reactor's `React` that panics is not caught, as before.
 - Going back to v0.41.0 with a retry unsettled loses it: that release does not read the table. Let them settle first.
 
 ### Notes on v0.41.0, corrected

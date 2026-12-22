@@ -194,7 +194,7 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 		if store, ok := registry.(applied); ok {
 			done, err := store.CommandApplied(ctx, reaction.Aggregate, reaction.ID, commandID, ev.Position-1)
 			if err != nil {
-				return err
+				return consumers.Hold(err, rest(i))
 			}
 			if done {
 				logger("reaction already applied, skipped",

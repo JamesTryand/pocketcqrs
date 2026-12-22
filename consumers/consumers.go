@@ -227,7 +227,8 @@ const (
 	// not run a pass).
 	Behind
 	// Blocked: stuck on a failing event (or failing to read), retrying
-	// every pass (after growing gaps for a consumer that sets aside).
+	// every pass. A consumer that sets aside is not stuck on a failing
+	// event; it is blocked only when the retry could not be written.
 	Blocked
 )
 

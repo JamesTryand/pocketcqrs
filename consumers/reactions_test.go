@@ -44,6 +44,29 @@ func TestOnlyTheFailingReactionsStreamWaits(t *testing.T) {
 	}
 }
 
+// A consumer that fails without Hold names no stream, so nothing waits behind
+// it: its event is retried and kept, and what comes after goes on (known).
+func TestAFailureNamingNoStreamHoldsNothing(t *testing.T) {
+	ctx := context.Background()
+	store, engine, now := asideEngine(t)
+	c := newAside(1, errors.New("boom"))
+	engine.Register(c)
+	if err := engine.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.err = nil
+	*now = now.Add(time.Second)
+	if err := engine.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.applied) != 3 || c.applied[0] != 2 || c.applied[2] != 1 {
+		t.Fatalf("2 and 3 first, then 1: %v", c.applied)
+	}
+	if rs, _ := store.ReactionRetries(ctx); len(rs) != 0 {
+		t.Fatalf("settled: %+v", rs)
+	}
+}
+
 // The retry time and the wait are the store's: a restart starts neither again.
 func TestARestartForgetsNoRetry(t *testing.T) {
 	ctx := context.Background()
