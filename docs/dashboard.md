@@ -67,12 +67,15 @@ checkpoint drop and catch up again. Its read model is partial meanwhile.
 Reactors and effect functions have no rebuild: replaying them would act on the
 world again.
 
-Below it, the dead-letter queue: failed effect-function deliveries captured
-with their whole event envelope. The checkpoint still advances, so a poison
-message never blocks the log.
+Below it, the dead-letter queue: failed effect-function deliveries, and
+reactions that kept failing for any reason but their target's refusal
+(v0.41.0), captured with their whole event envelope. The checkpoint still
+advances, so a poison message never blocks the log.
 
-- **Retry** re-delivers through the **current** function code. Fix the
-  function on the Functions page, reload it, then retry.
+- **Retry** re-delivers through the **current** code: an effect function's
+  letter through the function, a reactor's (`reactor:` or `fn-reactor:`)
+  through the reactor. Fix the cause (the function on the Functions page, or
+  what the reaction failed on), then retry, oldest first.
 - **Dismiss** resolves a letter without re-delivering it.
 - A retry that fails again is a *result*, not an error: the row stays pending
   with another attempt recorded and the new failure text.

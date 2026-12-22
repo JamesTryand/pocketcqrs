@@ -56,6 +56,11 @@ func (s *ReactorSpec) Name() string { return "fn-reactor:" + s.Reactor }
 // there is nothing to fold.
 func (s *ReactorSpec) IsEffect() bool { return true }
 
+// SetsAside implements consumers.SetsAside, as a Go reactor does: a reaction
+// that keeps failing for any reason but its target's refusal is kept as a
+// dead letter after the engine's retries, and the reactor goes on.
+func (s *ReactorSpec) SetsAside() bool { return true }
+
 // Apply implements consumers.Consumer: runs reactTo() for a matching event and
 // dispatches whatever it returned.
 //

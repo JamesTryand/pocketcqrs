@@ -68,6 +68,13 @@ func (c *consumer) Apply(ctx context.Context, ev events.Event) error {
 // on.
 func (c *consumer) IsEffect() bool { return true }
 
+// SetsAside implements consumers.SetsAside: a reaction that keeps failing for
+// any reason but its target's refusal is retried with growing gaps, then
+// kept as a dead letter a person can replay, and the reactor goes on; an
+// erased data subject is kept at once (v0.41.0; the venture hub's QUESTIONS
+// GM1). Before, it stopped the reactor until mended.
+func (c *consumer) SetsAside() bool { return true }
+
 // Fold implements consumers.Folder: the reactor sees the imported event, so
 // whatever it folds from its events stays right, and its reactions are
 // dropped.
@@ -229,9 +236,12 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 			// decide never reached one, or the append failed. Nothing was
 			// decided, so dropping it would lose the reaction (a payment
 			// neither delivered nor held). Stop and retry the whole event
-			// next pass, as a write clash is (hub QUESTIONS GG1 (1)). A
-			// stream that can never be folded stops this reactor until a
-			// person mends it, and says so at WARN on every pass.
+			// next pass, as a write clash is (hub QUESTIONS GG1 (1)). Under
+			// the engine, a reactor sets aside (consumers.SetsAside): the
+			// event is retried with growing gaps, then kept as a dead letter
+			// a person can replay, and the reactor goes on; a permanent
+			// failure (an erased data subject) is kept at once (v0.41.0; hub
+			// QUESTIONS GM1).
 			warn("reaction failed and is retried: not a refusal",
 				"reactor", name, "cause", ev.ID,
 				"target", reaction.Aggregate+"/"+reaction.ID, "command", reaction.Command.Name,

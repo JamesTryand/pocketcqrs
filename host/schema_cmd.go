@@ -626,6 +626,9 @@ func printGoWiringSuggestions(cmd *cobra.Command, domains []scaffold.Domain) {
 			}
 			cmd.Printf("  if err := queryroute.Register(se, %s.%s, readCfg); err != nil { return err }\n", pkg, scaffold.QuerySpecName(rm))
 		}
+		if len(d.Reactors) > 0 {
+			cmd.Printf("  engine.DeadLetters = store // a reaction that keeps failing is kept as a dead letter (v0.41.0)\n")
+		}
 		for _, r := range d.Reactors {
 			reactorCtor := scaffold.ExportName(r.Name)
 			cmd.Printf("  engine.Register(reactors.AsConsumer(%s.%s(), registry, logger, warn))\n", pkg, reactorCtor)

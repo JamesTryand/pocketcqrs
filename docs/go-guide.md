@@ -269,8 +269,15 @@ commands, dispatched **through the registry** — reactions become events like
 everything else, with `causationId`/`correlationId` metadata and
 `actor=reactor:<name>`. A target's refusal is logged and skipped (use
 deterministic target ids so retries are no-ops); any other failure (a write
-clash, a stream that fails to load or fold, a failed append) stops the
-reactor, which retries the event next pass (v0.40.0).
+clash, a stream that fails to load or fold, a failed append) is retried by
+the engine with growing gaps (1s doubling to 5 min) for `--cqrsReactionRetryFor`
+(an hour by default), then kept as a dead letter, said at WARN, and the
+reactor goes on to the next event; a reaction for an erased data subject is
+kept at once, since no retry can succeed (v0.41.0; v0.40.x stopped the
+reactor until mended). Replay a dead letter once its cause is mended:
+`deadletter retry`, the dashboard or the admin API, oldest first. An
+embedder of the engine sets `engine.DeadLetters` (the event store) for this;
+without it a failing reaction is retried every pass, for ever.
 
 ## Calling out from Go
 

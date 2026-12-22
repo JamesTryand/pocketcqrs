@@ -3,6 +3,51 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased (v0.41.0) — a reaction that keeps failing is kept as a dead letter, and its reactor goes on
+
+Not yet released: it waits on the hub's QUESTIONS GM4 (a reaction refused because its target "does not exist").
+
+### Changed
+
+- **A reactor no longer stops on a reaction it cannot apply** (the hub's QUESTIONS GM1, answered 2026-12-22). Since
+  v0.40.0 a reaction that failed for any reason but its target's refusal was retried every pass, and every later event
+  of that reactor waited behind it, so a failure no retry could mend (an erased data subject) stopped it for good. Now
+  the engine retries such an event with growing gaps (1s, doubling, to 5 minutes) for `Engine.RetryFor`
+  (`--cqrsReactionRetryFor`, an hour by default), then keeps it as a dead letter, says so at WARN, and the reactor goes on
+  to the next event. A failure that says it is permanent (`consumers.IsPermanent`: an error with `Permanent() bool`
+  answering true, as `kms.SubjectErasedError` now does) is kept at once. Go reactors and JS reactors alike
+  (`consumers.SetsAside`); projections never: a read model that skipped an event would be wrong for good, so a
+  projection still blocks and retries every pass. A refusal is still logged and passed, as before.
+- **The retry time counts from the first failed try this process saw**, never from the event's age: an old event
+  failing after an outage is retried for the full time. A restart starts the time again, so an event can wait longer
+  than `RetryFor` across restarts, never shorter. The passes between tries skip the reactor (still blocked); nothing
+  sleeps.
+- **A reactor's dead letter is replayed through the reactor.** `deadletter retry`, `POST
+  /api/cqrs/deadletters/{id}/retry` and the dashboard hand a `reactor:` or `fn-reactor:` letter to the engine's
+  consumer of that name (`consumers.Engine.Redeliver`); an effect function's (`fn:`) still goes through the function
+  runtime. Applied, already applied or refused resolves it; still failing records an attempt and keeps it. Replay the
+  oldest first. A JS reactor's own dead letters (a `reactTo` that threw), which no retry could reach before (the
+  runtime looked for a function of that name), are replayed the same way. The CLI runs outside the server, where no
+  reactor runs: it records the attempt and says so; replay a reactor's letter from the dashboard or the admin API.
+- An embedder of the engine sets `engine.DeadLetters` (the event store) for this; without it a failing reaction is
+  retried every pass, for ever, as in v0.40.x. The wiring `schema import` prints for a Go embedder says so.
+
+### Known
+
+- A reaction that copies a stored event's sealed personal data needs no key, so it is applied even when the subject
+  has been erased since (what it copies cannot be read). Only a reaction carrying fresh personal data for an erased
+  subject fails, and that is the one now kept at once.
+
+### Tests
+
+- `consumers/setaside_test.go`: retried with growing gaps then kept, the time counted from the first try not the
+  event's age, a permanent failure kept at once, a projection never set aside, no dead-letter store retries every pass,
+  a dead letter that cannot be written keeps the event retried, replay through the consumer. Each failed with its part
+  of the change removed.
+- `adminapi/deadletter_reactor_test.go`: a reactor's letter replayed through the engine, with no function runtime.
+- `scaffold/refusals_pii_go_test.go`: a reaction for an erased subject, through the generated protector and the real
+  registry, is kept as a dead letter at once and the next reaction applied.
+
 ## v0.40.1 — the decode check before the refusal rules takes sealed personal data
 
 ### Fixed
