@@ -56,9 +56,10 @@ Not yet released: dotnetcqrs builds the same (the hub's QUESTIONS GM4 and GM5), 
 - A letter that names no stream holds nothing back: an effect function's (`fn:`), an outbound call's (`extcall:`), a JS
   reactor's whose own `reactTo` threw (it named no reactions), and every letter written before v0.41.0.
 - Holds are kept in one server's store. A reaction in another system to a stream of the same name is not held.
-- A reaction still being retried is known only in memory. After a restart, until it has failed once more, a later
-  reaction to its stream from another reactor that runs first in the pass is not held behind it and may apply first.
-  A letter already kept holds across restarts.
+- A later reaction is held only once the earlier one has failed. In a pass where a later reactor runs before the
+  earlier one has first failed (in the pass the two events arrive, or after a restart, since a reaction still being
+  retried is known only in memory), the later reaction to that stream is not held and may apply first. A letter
+  already kept holds always, across restarts too.
 - A reactor waiting or retrying reports `blocked` in the consumer status, as before; `/readyz` counts only read
   models, so neither changes readiness.
 - A reaction that copies a stored event's sealed personal data needs no key, so it is applied even when the subject
