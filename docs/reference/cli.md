@@ -591,8 +591,8 @@ refusal: the engine retries one with growing gaps for
 `--cqrsReactionRetryFor` (an hour by default) before keeping it, and keeps a
 reaction for an erased data subject at once. A reaction's letter is replayed
 through the reactor running in the server, so retry it from the dashboard or
-the admin API; this command, running outside the server, records the attempt
-and says no consumer of that name runs here.
+the admin API; this command, running outside the server, leaves it as it was
+(its cause and attempts kept) and says no consumer of that name runs here.
 
 ```sh
 pocketcqrs deadletter list [--all]   # pending (+ resolved with --all)

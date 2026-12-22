@@ -201,6 +201,10 @@ type DeadLetterResult struct {
 	Resolved bool   `json:"resolved"`
 	Attempts int64  `json:"attempts,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// NotReplayed: nothing here can replay this letter (no consumer of that
+	// name runs here, or it keeps no letters to replay); it is left as it
+	// was, its own cause kept (v0.41.0).
+	NotReplayed bool `json:"notReplayed,omitempty"`
 }
 
 // FilterLetters narrows a dead-letter listing down to the entries matching
@@ -266,9 +270,16 @@ func (s *State) RetryDeadLetters(ctx context.Context, letters []events.DeadLette
 		res := DeadLetterResult{ID: dl.ID, Consumer: dl.Consumer, Attempts: dl.Attempts}
 		if err := s.redeliver(ctx, dl); err != nil {
 			res.Error = err.Error()
-			res.Attempts = dl.Attempts + 1
-			if serr := s.Store.FailDeadLetterRetry(ctx, dl.ID, err); serr != nil {
-				return nil, serr
+			if errors.Is(err, consumers.ErrNoConsumer) || errors.Is(err, consumers.ErrNotSetAside) {
+				// nothing here can replay it (its consumer is gone or runs
+				// elsewhere, or keeps no letters to replay): left as it was,
+				// its own cause kept
+				res.NotReplayed = true
+			} else {
+				res.Attempts = dl.Attempts + 1
+				if serr := s.Store.FailDeadLetterRetry(ctx, dl.ID, err); serr != nil {
+					return nil, serr
+				}
 			}
 		} else {
 			res.Resolved = true

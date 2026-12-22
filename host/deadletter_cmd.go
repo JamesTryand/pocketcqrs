@@ -90,6 +90,8 @@ func newDeadletterCommand(c *components) *cobra.Command {
 			for _, res := range results {
 				if res.Resolved {
 					cmd.Printf("#%d retried successfully, resolved.\n", res.ID)
+				} else if res.NotReplayed {
+					cmd.Printf("#%d not replayed here, left as it was: %v\n", res.ID, res.Error)
 				} else {
 					cmd.Printf("#%d retry failed (attempt %d): %v\n", res.ID, res.Attempts, res.Error)
 				}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,6 +108,51 @@ func TestAFailedEventHoldsOnlyTheStreamsNotYetApplied(t *testing.T) {
 	}
 	if strings.Join(d.applied, ",") != "offering/t,offering/t" {
 		t.Fatalf("y's reaction to t, already applied by x, goes on: %v", d.applied)
+	}
+}
+
+// appliedDispatcher also says which commands it applied, as the registry
+// does (Dispatch checks it before the hold).
+type appliedDispatcher struct {
+	targetDispatcher
+	done map[string]bool
+}
+
+func (d *appliedDispatcher) HandleWithMeta(ctx context.Context, aggregate, id string, cmd decider.Command, meta map[string]any) ([]events.Event, error) {
+	evs, err := d.targetDispatcher.HandleWithMeta(ctx, aggregate, id, cmd, meta)
+	if err == nil {
+		d.done[aggregate+"/"+id+"#"+fmt.Sprint(meta["commandId"])] = true
+	}
+	return evs, err
+}
+
+func (d *appliedDispatcher) CommandApplied(_ context.Context, aggregate, id, commandID string, _ int64) (bool, error) {
+	return d.done[aggregate+"/"+id+"#"+commandID], nil
+}
+
+// A reaction already applied is skipped before the hold is asked: replaying
+// an event whose first reaction applied is not held behind a letter that
+// holds only that reaction's stream.
+func TestAReactionAlreadyAppliedIsNotHeld(t *testing.T) {
+	ctx := context.Background()
+	store := holdsStore(t, 2)
+	d := &appliedDispatcher{targetDispatcher: targetDispatcher{errs: map[string]error{"offering/b": permanentErr{}}}, done: map[string]bool{}}
+	engine := consumers.NewEngine(store, nil)
+	engine.DeadLetters = store
+	engine.Register(through(fixed{name: "x", at: map[int64][]Reaction{2: {to("offering", "a"), to("offering", "b")}}}, d))
+	if err := engine.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	batch, _ := store.Poll(ctx, 0, 2)
+	if _, err := store.AddDeadLetterHolding(ctx, "reactor:other", batch[0], errors.New("boom"), []events.Stream{{Aggregate: "offering", ID: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	delete(d.errs, "offering/b") // mended
+	if err := engine.Redeliver(ctx, "reactor:x", batch[1]); err != nil {
+		t.Fatalf("the reaction to a, already applied, holds nothing back: %v", err)
+	}
+	if strings.Join(d.applied, ",") != "offering/a,offering/b" {
+		t.Fatalf("a once, then b: %v", d.applied)
 	}
 }
 

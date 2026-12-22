@@ -504,6 +504,10 @@ const (
 // process.
 var ErrNoConsumer = errors.New("consumers: no consumer of that name runs here")
 
+// ErrNotSetAside is Redeliver finding a consumer of that name that does not
+// set events aside, so it has no dead letters to replay.
+var ErrNotSetAside = errors.New("consumers: that consumer does not set events aside")
+
 // IsPermanent reports whether err says, anywhere in its chain, that no retry
 // can ever succeed (a Permanent() bool method answering true): such an event
 // is kept as a dead letter at once rather than retried for RetryFor.
@@ -658,7 +662,7 @@ func (e *Engine) Redeliver(ctx context.Context, name string, ev events.Event) er
 		return fmt.Errorf("%w: %s (replay a reactor's dead letter from the running server: the dashboard or the admin API)", ErrNoConsumer, name)
 	}
 	if !setsAside(c) {
-		return fmt.Errorf("consumers: %s does not set events aside, so it has no dead letters to replay", name)
+		return fmt.Errorf("%w: %s, so it has no dead letters to replay", ErrNotSetAside, name)
 	}
 	return deliver(context.WithValue(e.withDelivery(ctx, name), redeliveryKey{}, true), c, ev)
 }

@@ -28,7 +28,9 @@ Not yet released: dotnetcqrs builds the same (the hub's QUESTIONS GM4 and GM5), 
   runtime. Applied, already applied or refused resolves it; still failing records an attempt and keeps it. Replay the
   oldest first. A JS reactor's own dead letters (a `reactTo` that threw), which no retry could reach before (the
   runtime looked for a function of that name), are replayed the same way. The CLI runs outside the server, where no
-  reactor runs: it records the attempt and says so; replay a reactor's letter from the dashboard or the admin API.
+  reactor runs: it leaves a reactor's letter as it was and says so; replay it from the dashboard or the admin API. A
+  letter nothing in the process can replay (its consumer is gone, or keeps no letters to replay) is left as it was by
+  all three, its own cause and attempts kept, and answered `notReplayed`.
 - **A JS reactor whose own `reactTo` throws is still kept at once**, not retried: a retry would repeat any outside call
   it made, and `$http` is never retried. It is now said at WARN. What it dispatches goes back to the engine like a Go
   reactor's. Replaying its letter while it still throws now keeps the one letter and counts the attempt

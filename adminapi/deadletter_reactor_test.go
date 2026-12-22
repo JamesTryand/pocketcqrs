@@ -33,7 +33,7 @@ func (r *replayable) Apply(_ context.Context, ev events.Event) error {
 // dead letter (v0.41.0) is replayed through the engine's consumer of that
 // name, by the same adjudication as an effect function's; a host with no
 // function runtime still replays it; a letter whose consumer does not run
-// here stays, with an attempt recorded.
+// here is left as it was, its own cause and attempts kept.
 func TestRetryDeadLettersReplaysAReactorsLetterThroughTheEngine(t *testing.T) {
 	ctx := context.Background()
 	store, err := events.Open(filepath.Join(t.TempDir(), "events.db"))
@@ -77,11 +77,11 @@ func TestRetryDeadLettersReplaysAReactorsLetterThroughTheEngine(t *testing.T) {
 	if got := byConsumer["reactor:grant"]; !got.Resolved || len(r.seen) != 1 || r.seen[0] != 7 {
 		t.Fatalf("the mended reactor's letter: %+v, seen %v", got, r.seen)
 	}
-	if got := byConsumer["reactor:gone"]; got.Resolved || !strings.Contains(got.Error, "no consumer") {
+	if got := byConsumer["reactor:gone"]; got.Resolved || !got.NotReplayed || got.Attempts != 1 || !strings.Contains(got.Error, "no consumer") {
 		t.Fatalf("a letter whose reactor does not run here: %+v", got)
 	}
 	left, _ := store.DeadLetters(ctx, false)
-	if len(left) != 1 || left[0].Consumer != "reactor:gone" {
-		t.Fatalf("pending after the replay: %+v", left)
+	if len(left) != 1 || left[0].Consumer != "reactor:gone" || left[0].Attempts != 1 || left[0].Error != "boom" {
+		t.Fatalf("left as it was, its own cause kept: %+v", left)
 	}
 }
