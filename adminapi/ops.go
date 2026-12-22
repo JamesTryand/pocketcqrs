@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -250,6 +251,16 @@ func (s *State) RetryDeadLetters(ctx context.Context, letters []events.DeadLette
 		}
 	}
 
+	// in the order their events came: a reactor's letter waits behind an
+	// earlier one to the same stream (hub QUESTIONS GM4 (b)), so the earlier
+	// is replayed first and the later then goes
+	letters = append([]events.DeadLetter(nil), letters...)
+	sort.SliceStable(letters, func(i, j int) bool {
+		if letters[i].EventPos != letters[j].EventPos {
+			return letters[i].EventPos < letters[j].EventPos
+		}
+		return letters[i].ID < letters[j].ID
+	})
 	results := make([]DeadLetterResult, 0, len(letters))
 	for _, dl := range letters {
 		res := DeadLetterResult{ID: dl.ID, Consumer: dl.Consumer, Attempts: dl.Attempts}

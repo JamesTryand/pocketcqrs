@@ -605,6 +605,11 @@ increments the attempt count and records the error. Replay the oldest
 first: a reaction may depend on an earlier one. Projections do not
 dead-letter — they block at the failing event by design.
 
+A reaction's letter holds the streams its reactions had not yet reached
+(`list` shows them as `holds:`). A later reaction to one of those streams
+is kept behind it, naming it, and its replay is refused until the one ahead
+is resolved or dismissed; `retry all` replays by event position.
+
 The same three actions are on the HTTP API
 ([`POST /api/cqrs/deadletters/{id}/retry|dismiss`](gateway.md#operations)) and
 on the ops dashboard's Consumers page. All of them share one implementation,

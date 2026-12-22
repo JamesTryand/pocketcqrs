@@ -3,6 +3,7 @@ package functions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +24,56 @@ func TestAJSReactorSetsAsideAsAGoReactorDoes(t *testing.T) {
 	}
 	if _, commits := c.(consumers.Committer); commits {
 		t.Fatal("a reactor that commits its own position cannot be set aside")
+	}
+}
+
+type grantState struct{}
+
+// A JS reactor's reaction its target refuses ("offering does not exist")
+// stays a refusal: no dead letter, and the next reaction to the same stream
+// goes on (hub QUESTIONS GM4 (b)).
+func TestAJSReactorsRefusedReactionKeepsNoLetterAndHoldsNothing(t *testing.T) {
+	ctx := context.Background()
+	store, err := events.Open(filepath.Join(t.TempDir(), "events.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reg := decider.NewRegistry(store)
+	refused := 0
+	decider.Register(reg, "offering", &decider.Decider[grantState]{
+		InitialState: func() grantState { return grantState{} },
+		Decide: func(cmd decider.Command, _ grantState) ([]events.NewEvent, error) {
+			refused++
+			return nil, errors.New("offering does not exist")
+		},
+		Evolve: func(s grantState, _ events.Event) (grantState, error) { return s, nil },
+	})
+	rt := NewGojaRuntime(nil)
+	rt.SetStore(store)
+	rt.SetRegistry(reg)
+	spec := &ReactorSpec{
+		Reactor:    "offerHolding",
+		EventTypes: []string{"PurchaseRecorded"},
+		Prog:       compile(t, `function reactTo(event) { return [{aggregate: "offering", id: "page", command: "GrantHolding", payload: {}}]; }`),
+		runtime:    rt,
+	}
+	engine := consumers.NewEngine(store, nil)
+	engine.DeadLetters = store
+	engine.Register(spec)
+	for _, id := range []string{"p1", "p2"} {
+		if _, err := store.Append(ctx, "purchase", id, 0, []events.NewEvent{{Type: "PurchaseRecorded", Data: json.RawMessage(`{}`)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if letters, _ := store.DeadLetters(ctx, true); len(letters) != 0 {
+		t.Fatalf("a refusal is no dead letter: %+v", letters)
+	}
+	if refused != 2 {
+		t.Fatalf("both reactions reached the target, the second not held behind the first: %d", refused)
 	}
 }
 

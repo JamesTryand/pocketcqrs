@@ -206,8 +206,12 @@ func TestWithNoDeadLetterStoreTheEventIsRetriedEveryPass(t *testing.T) {
 
 type failingSink struct{}
 
-func (failingSink) AddDeadLetter(context.Context, string, events.Event, error) error {
-	return errors.New("disk full")
+func (failingSink) AddDeadLetterHolding(context.Context, string, events.Event, error, []events.Stream) (int64, error) {
+	return 0, errors.New("disk full")
+}
+
+func (failingSink) HoldingBefore(context.Context, events.Stream, int64) (int64, int64, bool, error) {
+	return 0, 0, false, nil
 }
 
 func TestADeadLetterThatCannotBeWrittenKeepsTheEventRetried(t *testing.T) {

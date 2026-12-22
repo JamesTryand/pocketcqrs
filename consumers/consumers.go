@@ -357,10 +357,136 @@ type SetsAside interface {
 	SetsAside() bool
 }
 
-// DeadLetterSink keeps an event a consumer could not apply. *events.Store
-// satisfies it.
+// DeadLetterSink keeps an event a consumer could not apply, with the streams
+// it holds (Holding), and finds the pending letter a later reaction to a
+// stream waits behind. *events.Store satisfies it.
 type DeadLetterSink interface {
-	AddDeadLetter(ctx context.Context, consumer string, ev events.Event, cause error) error
+	AddDeadLetterHolding(ctx context.Context, consumer string, ev events.Event, cause error, holds []events.Stream) (int64, error)
+	HoldingBefore(ctx context.Context, stream events.Stream, position int64) (id, eventPos int64, found bool, err error)
+}
+
+// Holding is an error naming the streams its event's reactions not yet
+// applied were bound for (the venture hub's QUESTIONS GM4 (b), 2026-12-22).
+// While the event is retried, a later reaction to one of them, by any
+// reactor of this engine, waits behind it; once it is kept as a dead letter,
+// the letter holds them (events.DeadLetter.Holds) until a person replays or
+// dismisses it. reactors.Dispatch returns such errors.
+type Holding interface {
+	Holds() []events.Stream
+}
+
+// Hold wraps err with the streams it holds. A nil err, or no streams, is
+// returned as it is.
+func Hold(err error, holds []events.Stream) error {
+	if err == nil || len(holds) == 0 {
+		return err
+	}
+	return &holdingError{err: err, holds: holds}
+}
+
+type holdingError struct {
+	err   error
+	holds []events.Stream
+}
+
+func (h *holdingError) Error() string          { return h.err.Error() }
+func (h *holdingError) Unwrap() error          { return h.err }
+func (h *holdingError) Holds() []events.Stream { return h.holds }
+
+func holdsOf(err error) []events.Stream {
+	var h Holding
+	if errors.As(err, &h) {
+		return h.Holds()
+	}
+	return nil
+}
+
+// WaitingError is a reaction to Stream that waits behind an earlier one to
+// the same stream: a pending dead letter (Letter, kept at once: nothing
+// changes until a person replays or dismisses that letter, so replaying in
+// order recovers both), or a reaction still being retried (Consumer, waited
+// for without a retry time of its own).
+type WaitingError struct {
+	Stream events.Stream
+	// Letter is the dead letter it waits behind; 0 when it waits behind a
+	// reaction still being retried.
+	Letter int64
+	// Position is the event position of what it waits behind.
+	Position int64
+	// Consumer is the reactor whose reaction is still being retried.
+	Consumer string
+}
+
+func (w *WaitingError) Error() string {
+	if w.Letter != 0 {
+		return fmt.Sprintf("waits behind dead letter #%d (position %d) for %s: replay or dismiss that one first", w.Letter, w.Position, w.Stream)
+	}
+	return fmt.Sprintf("waits behind %s's reaction at position %d for %s, still being retried", w.Consumer, w.Position, w.Stream)
+}
+
+// Permanent: behind a dead letter, no retry can succeed until a person acts.
+func (w *WaitingError) Permanent() bool { return w.Letter != 0 }
+
+// Holds: what waits holds its own stream too, so the reactions after it keep
+// their order.
+func (w *WaitingError) Holds() []events.Stream { return []events.Stream{w.Stream} }
+
+type deliveryKey struct{}
+
+type delivery struct {
+	e        *Engine
+	consumer string
+}
+
+// Held reports whether a reaction to stream, from the event at position, must
+// wait behind an earlier one to the same stream: a *WaitingError, or nil. It
+// asks the engine delivering the event (nil outside one): a pending dead
+// letter holding stream from an earlier position, read from the store each
+// time, or a reaction from an earlier position still being retried by any
+// consumer of the engine. A reaction from the same or an earlier position
+// never waits.
+func Held(ctx context.Context, stream events.Stream, position int64) error {
+	d, _ := ctx.Value(deliveryKey{}).(*delivery)
+	if d == nil {
+		return nil
+	}
+	return d.e.held(ctx, stream, position)
+}
+
+func (e *Engine) held(ctx context.Context, stream events.Stream, position int64) error {
+	if e.DeadLetters != nil {
+		id, pos, found, err := e.DeadLetters.HoldingBefore(ctx, stream, position)
+		if err != nil {
+			return fmt.Errorf("finding what a reaction to %s waits behind: %w", stream, err)
+		}
+		if found {
+			return &WaitingError{Stream: stream, Letter: id, Position: pos}
+		}
+	}
+	e.failMu.Lock()
+	defer e.failMu.Unlock()
+	var behind *WaitingError
+	for name, f := range e.failing {
+		if f.position >= position || (behind != nil && f.position >= behind.Position) {
+			continue
+		}
+		for _, h := range f.holds {
+			if h == stream {
+				behind = &WaitingError{Stream: stream, Position: f.position, Consumer: name}
+				break
+			}
+		}
+	}
+	if behind != nil {
+		return behind
+	}
+	return nil
+}
+
+// withDelivery marks ctx as this engine delivering to the consumer named
+// name, so its reactions can ask Held.
+func (e *Engine) withDelivery(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, &delivery{e: e, consumer: name})
 }
 
 // DefaultRetryFor is how long an event of a consumer that sets aside is
@@ -390,6 +516,12 @@ type failure struct {
 	position    int64
 	first, next time.Time
 	attempts    int
+	// waiting: it waits behind an earlier reaction still being retried, so
+	// its retry time has not started and its tries count as waits.
+	waiting bool
+	waits   int
+	// holds: the streams its reactions not yet applied were bound for.
+	holds []events.Stream
 }
 
 func setsAside(c Consumer) bool {
@@ -442,11 +574,13 @@ func (e *Engine) setAside(ctx context.Context, c Consumer, name string, ev event
 	now := e.now()
 	e.failMu.Lock()
 	f, ok := e.failing[name]
-	if !ok || f.position != ev.Position {
+	if !ok || f.position != ev.Position || f.waiting {
+		// waiting behind another reaction started no retry time of its own
 		f = failure{position: ev.Position, first: now}
 	}
 	f.attempts++
 	f.next = now.Add(retryGap(f.attempts))
+	f.holds = holdsOf(cause)
 	if e.failing == nil {
 		e.failing = map[string]failure{}
 	}
@@ -457,18 +591,51 @@ func (e *Engine) setAside(ctx context.Context, c Consumer, name string, ev event
 	if !permanent && now.Sub(f.first) < e.retryFor() {
 		return false, nil
 	}
-	if err := e.DeadLetters.AddDeadLetter(ctx, name, ev, cause); err != nil {
+	id, err := e.DeadLetters.AddDeadLetterHolding(ctx, name, ev, cause, f.holds)
+	if err != nil {
 		return false, fmt.Errorf("keeping position %d as a dead letter: %w", ev.Position, err)
 	}
 	e.clearFailure(name)
 	why := "it kept failing for " + e.retryFor().String()
-	if permanent {
+	var w *WaitingError
+	switch {
+	case errors.As(cause, &w) && w.Permanent():
+		why = fmt.Sprintf("it waits behind dead letter #%d", w.Letter)
+	case permanent:
 		why = "its failure is permanent"
 	}
 	e.logger("event kept as a dead letter, the consumer goes on: replay it once the cause is mended",
 		"consumer", name, "position", ev.Position, "event", ev.Type, "why", why,
-		"attempts", f.attempts, "error", cause)
+		"attempts", f.attempts, "letter", id, "holds", fmt.Sprint(f.holds), "error", cause)
 	return true, nil
+}
+
+// wait records that the consumer named name's event at position waits behind
+// an earlier reaction still being retried: tried again after growing gaps,
+// with no retry time of its own and no attempts counted, until that one
+// applies (then this one goes) or is kept as a dead letter (then this one is
+// kept behind it at its next try). It reports whether it waits.
+func (e *Engine) wait(c Consumer, name string, position int64, cause error) bool {
+	var w *WaitingError
+	if e.DeadLetters == nil || !setsAside(c) || !errors.As(cause, &w) || w.Permanent() {
+		return false
+	}
+	now := e.now()
+	e.failMu.Lock()
+	defer e.failMu.Unlock()
+	f, ok := e.failing[name]
+	if !ok || f.position != position {
+		f = failure{position: position, first: now}
+	}
+	f.waiting = true
+	f.waits++
+	f.next = now.Add(retryGap(f.waits))
+	f.holds = holdsOf(cause)
+	if e.failing == nil {
+		e.failing = map[string]failure{}
+	}
+	e.failing[name] = f
+	return true
 }
 
 // Redeliver hands ev, kept as a dead letter, to the consumer named name
@@ -493,7 +660,7 @@ func (e *Engine) Redeliver(ctx context.Context, name string, ev events.Event) er
 	if !setsAside(c) {
 		return fmt.Errorf("consumers: %s does not set events aside, so it has no dead letters to replay", name)
 	}
-	return deliver(context.WithValue(ctx, redeliveryKey{}, true), c, ev)
+	return deliver(context.WithValue(e.withDelivery(ctx, name), redeliveryKey{}, true), c, ev)
 }
 
 type redeliveryKey struct{}
@@ -896,9 +1063,20 @@ func (e *Engine) runOnceFor(ctx, stop context.Context, c Consumer, head *int64) 
 			// the event about to be applied is the oldest one not yet applied
 			pendingSince = e.createdAt(ev)
 			e.record(name, progress{checkpoint: pos, head: head, pendingSince: pendingSince, blocked: blocked})
-			if err := deliver(ctx, c, ev); err != nil {
+			dctx := ctx
+			if setsAside(c) {
+				dctx = e.withDelivery(ctx, name)
+			}
+			if err := deliver(dctx, c, ev); err != nil {
 				e.logger("consumer apply error",
 					"consumer", name, "position", ev.Position, "error", err)
+				if e.wait(c, name, ev.Position, err) {
+					// waits behind an earlier reaction still being retried
+					if ferr := flush(); ferr != nil {
+						return fail(errors.Join(err, ferr))
+					}
+					return fail(err)
+				}
 				aside, aerr := e.setAside(ctx, c, name, ev, err)
 				if !aside {
 					if aerr != nil {

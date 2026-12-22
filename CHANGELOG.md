@@ -3,9 +3,9 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased (v0.41.0) — a reaction that keeps failing is kept as a dead letter, and its reactor goes on
+## Unreleased (v0.41.0) — a reaction that keeps failing is kept as a dead letter, and its reactor goes on; a later reaction to its stream waits behind it
 
-Not yet released: it waits on the hub's QUESTIONS GM4 (a reaction refused because its target "does not exist").
+Not yet released: dotnetcqrs builds the same (the hub's QUESTIONS GM4 and GM5), and the two are released together.
 
 ### Changed
 
@@ -35,9 +35,32 @@ Not yet released: it waits on the hub's QUESTIONS GM4 (a reaction refused becaus
   (`consumers.Redelivering`); before this, the runtime wrote a second letter and the replay counted as done.
 - An embedder of the engine sets `engine.DeadLetters` (the event store) for this; without it a failing reaction is
   retried every pass, for ever, as in v0.40.x. The wiring `schema import` prints for a Go embedder says so.
+- **A later reaction to a stream with a dead letter waits behind it** (the hub's QUESTIONS GM4 (b), the user,
+  2026-12-22). A reactor's dead letter records the streams its reactions not yet applied were bound for
+  (`events.DeadLetter.Holds`; table `dead_letter_holds`, added when the store is opened writable). A later reaction in
+  the same server to one of those streams, from any reactor, is kept as a dead letter at once behind it, naming it
+  ("waits behind dead letter #N"), and holds the stream in turn; that reactor's reactions to other streams go on. One
+  whose stream has an earlier reaction still being retried waits with it: blocked, counting no attempts and starting no
+  retry time of its own; it applies once the earlier one applies, or is kept behind it once that one is kept.
+  Reactions from the same event never wait on each other. A refusal, "does not exist" included, is still logged and
+  passed: it keeps no letter and holds nothing.
+- **Replay goes in order.** Replaying a reaction's letter while an earlier letter holding its stream is still pending
+  is refused, and the answer names the one to replay or dismiss first; `retry all` replays by event position, so one
+  pass recovers both once the cause is mended. `deadletter list` shows what each letter holds.
+- A reactor consumer of your own (not `reactors.AsConsumer`) asks `consumers.Held` before each reaction and wraps a
+  failure in `consumers.Hold` with the streams not yet applied, as `reactors.Dispatch` does; without them its letters
+  hold nothing and its reactions never wait.
 
 ### Known
 
+- A letter that names no stream holds nothing back: an effect function's (`fn:`), an outbound call's (`extcall:`), a JS
+  reactor's whose own `reactTo` threw (it named no reactions), and every letter written before v0.41.0.
+- Holds are kept in one server's store. A reaction in another system to a stream of the same name is not held.
+- A reaction still being retried is known only in memory. After a restart, until it has failed once more, a later
+  reaction to its stream from another reactor that runs first in the pass is not held behind it and may apply first.
+  A letter already kept holds across restarts.
+- A reactor waiting or retrying reports `blocked` in the consumer status, as before; `/readyz` counts only read
+  models, so neither changes readiness.
 - A reaction that copies a stored event's sealed personal data needs no key, so it is applied even when the subject
   has been erased since (what it copies cannot be read). Only a reaction carrying fresh personal data for an erased
   subject fails, and that is the one now kept at once.
@@ -50,8 +73,20 @@ Not yet released: it waits on the hub's QUESTIONS GM4 (a reaction refused becaus
   of the change removed.
 - `functions/reactor_setsaside_test.go`: a JS reactor that throws is kept at once and said at WARN; its replay while
   still throwing keeps one letter, and applies once mended. Each failed with its part removed.
-- Not tested by a running server: the host's wiring (`Engine.DeadLetters`, `--cqrsReactionRetryFor`). Read, and to be
-  run before the release.
+- `consumers/holds_test.go`: a later reaction to a stream with a letter kept behind it, naming it, while another stream's
+  and the same event's apply; a replay out of order refused, then applied once the letter ahead resolves; waiting
+  behind a reaction still being retried, then applied when it is mended, or kept behind it once it is kept (no
+  attempts counted); waiting starts no retry time; after a restart the hold is read from the store, and a dismissal
+  from another process lifts it. `reactors/holds_test.go`: only the streams not yet applied are held; a refusal keeps
+  no letter and holds nothing. `functions/reactor_setsaside_test.go`: the same for a JS reactor's refused reaction.
+  `events/deadletter_holds_test.go`: the store's holds; a store from before v0.41.0 lists its letters read-only and
+  gains the table when opened writable. Each failed with its part of the change removed (holds only in memory,
+  resolved letters still holding, the same event waiting, every target held, replay not held to order, waiting
+  starting its own hour, a refusal holding its stream, the old store read-only).
+- `smoke/reaction_holds_test.go`, on a running server: a JS reactor's reaction that cannot apply is kept after
+  `--cqrsReactionRetryFor` holding its stream, a later reaction to it kept behind, another stream's applied, a replay
+  out of order refused, and `retry all` after the mend applying both in order. It fails with `Engine.DeadLetters`
+  unwired in the host (nothing is kept) and with the hold check removed.
 - `adminapi/deadletter_reactor_test.go`: a reactor's letter replayed through the engine, with no function runtime.
 - `scaffold/refusals_pii_go_test.go`: a reaction for an erased subject, through the generated protector and the real
   registry, is kept as a dead letter at once and the next reaction applied.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -41,6 +42,13 @@ func newDeadletterCommand(c *components) *cobra.Command {
 				cmd.Printf("#%d [%s] %s on %s %s/%s (event pos %d, attempts %d, last %s)\n  error: %s\n",
 					dl.ID, status, dl.Consumer, dl.Event.Type, dl.Event.Aggregate, dl.Event.AggregateID,
 					dl.EventPos, dl.Attempts, dl.LastFailed, dl.Error)
+				if len(dl.Holds) > 0 {
+					held := make([]string, len(dl.Holds))
+					for i, h := range dl.Holds {
+						held[i] = h.String()
+					}
+					cmd.Printf("  holds: %s (a later reaction to one of these waits behind it)\n", strings.Join(held, ", "))
+				}
 			}
 			return nil
 		},
