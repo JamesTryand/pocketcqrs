@@ -29,6 +29,10 @@ Not yet released: it waits on the hub's QUESTIONS GM4 (a reaction refused becaus
   oldest first. A JS reactor's own dead letters (a `reactTo` that threw), which no retry could reach before (the
   runtime looked for a function of that name), are replayed the same way. The CLI runs outside the server, where no
   reactor runs: it records the attempt and says so; replay a reactor's letter from the dashboard or the admin API.
+- **A JS reactor whose own `reactTo` throws is still kept at once**, not retried: a retry would repeat any outside call
+  it made, and `$http` is never retried. It is now said at WARN. What it dispatches goes back to the engine like a Go
+  reactor's. Replaying its letter while it still throws now keeps the one letter and counts the attempt
+  (`consumers.Redelivering`); before this, the runtime wrote a second letter and the replay counted as done.
 - An embedder of the engine sets `engine.DeadLetters` (the event store) for this; without it a failing reaction is
   retried every pass, for ever, as in v0.40.x. The wiring `schema import` prints for a Go embedder says so.
 
@@ -44,6 +48,10 @@ Not yet released: it waits on the hub's QUESTIONS GM4 (a reaction refused becaus
   event's age, a permanent failure kept at once, a projection never set aside, no dead-letter store retries every pass,
   a dead letter that cannot be written keeps the event retried, replay through the consumer. Each failed with its part
   of the change removed.
+- `functions/reactor_setsaside_test.go`: a JS reactor that throws is kept at once and said at WARN; its replay while
+  still throwing keeps one letter, and applies once mended. Each failed with its part removed.
+- Not tested by a running server: the host's wiring (`Engine.DeadLetters`, `--cqrsReactionRetryFor`). Read, and to be
+  run before the release.
 - `adminapi/deadletter_reactor_test.go`: a reactor's letter replayed through the engine, with no function runtime.
 - `scaffold/refusals_pii_go_test.go`: a reaction for an erased subject, through the generated protector and the real
   registry, is kept as a dead letter at once and the next reaction applied.

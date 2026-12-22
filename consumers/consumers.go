@@ -493,7 +493,19 @@ func (e *Engine) Redeliver(ctx context.Context, name string, ev events.Event) er
 	if !setsAside(c) {
 		return fmt.Errorf("consumers: %s does not set events aside, so it has no dead letters to replay", name)
 	}
-	return deliver(ctx, c, ev)
+	return deliver(context.WithValue(ctx, redeliveryKey{}, true), c, ev)
+}
+
+type redeliveryKey struct{}
+
+// Redelivering reports whether ctx is a person's replay of a dead letter
+// (Redeliver), not the engine's own delivery. A consumer that keeps its own
+// failures as dead letters returns the error instead while replaying, so the
+// replay's caller keeps the one letter and counts the attempt, rather than a
+// second letter being written and the first marked resolved.
+func Redelivering(ctx context.Context) bool {
+	v, _ := ctx.Value(redeliveryKey{}).(bool)
+	return v
 }
 
 // NewEngine creates an Engine that both polls store and checkpoints
