@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased
+## v0.39.0 — a link carries the sender's stream position and a target id may join several fields; verify warns again for an event no outcome names; the schema version is read from its copy (schema 6.4.2)
 
 ### Added
 
@@ -32,6 +32,8 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Changed
 
+- **Schema 6.4.2 vendored**: coordinating document 0.4.0 (above), and the order example's place-order scenario no
+  longer names an `orderId` its command does not carry. `emschema.SchemaVersion` reads 6.4.2 from the copy.
 - **`emschema.SchemaVersion` is read from the embedded schema copy's own default**, not written as a constant kept
   equal by a test. A bump of the copy moves it: the constant stayed behind its copy twice (6.2.0 under 6.3.0, 6.4.0
   under 6.4.1). It is a `var` now; nothing in this module used it as a constant. (Hub LATER, "pocketcqrs, from its
