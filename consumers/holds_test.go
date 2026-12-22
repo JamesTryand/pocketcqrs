@@ -129,14 +129,13 @@ func TestALaterReactionWaitsBehindOneStillBeingRetriedThenGoes(t *testing.T) {
 		t.Fatalf("b waits, nothing kept: %v", b.applied)
 	}
 	for _, s := range engine.Status() {
-		if s.Name == "reactor:b" && s.State != Blocked {
-			t.Fatalf("a waiting reactor reports blocked: %+v", s)
+		if s.State != Current || *s.Checkpoint != 3 {
+			t.Fatalf("neither reactor stops: %+v", s)
 		}
 	}
 	*now = now.Add(30 * time.Minute)
 	delete(a.fail, streamS) // mended within the hour
-	_ = engine.RunOnce(ctx)
-	_ = engine.RunOnce(ctx)
+	_ = engine.RunOnce(ctx) // one pass: b has no timer of its own
 	if strings.Join(a.applied, ",") != "1:offering/s" || strings.Join(b.applied, ",") != "2:offering/s" {
 		t.Fatalf("a then b: %v %v", a.applied, b.applied)
 	}
@@ -162,9 +161,7 @@ func TestAWaitingReactionIsKeptBehindTheOneAheadOnceThatIsKept(t *testing.T) {
 		t.Fatalf("nothing kept or applied before a's hour: %d %v", n, b.applied)
 	}
 	*now = now.Add(10 * time.Minute)
-	_ = engine.RunOnce(ctx)
-	*now = now.Add(10 * time.Minute) // past b's gap
-	_ = engine.RunOnce(ctx)
+	_ = engine.RunOnce(ctx) // one pass keeps both
 	letters := pendingLetters(t, store)
 	if len(letters) != 2 || letters[0].Consumer != "reactor:a" || letters[1].Consumer != "reactor:b" {
 		t.Fatalf("a kept after its hour, then b behind it: %+v", letters)

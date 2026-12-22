@@ -248,9 +248,9 @@ Failure semantics match the effect tier: a reactor that throws is
 **dead-lettered**, not blocking. A domain rejection is logged and the
 consumer advances. Any other failure of the dispatched command (a
 concurrency conflict, a stream that fails to load, a failed append) is
-retried with growing gaps for `--cqrsReactionRetryFor`, then dead-lettered,
-and the reactor goes on; an erased data subject is dead-lettered at once
-(v0.41.0).
+retried with growing gaps for `--cqrsReactionRetryFor`, then dead-lettered;
+an erased data subject is dead-lettered at once. The reactor goes on
+meanwhile, and only later reactions to the same stream wait (v0.42.0).
 
 Reactors declare no schema, so they **activate in `running` mode** — no
 maintenance barrier for an ordinary saga edit.

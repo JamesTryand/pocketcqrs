@@ -81,18 +81,18 @@ func TestAFailingReactionIsRetriedWithGrowingGapsThenKeptAsADeadLetter(t *testin
 	c := newAside(2, errors.New("the key service is down"))
 	engine.Register(c)
 
-	// the first try fails: blocked, nothing kept, although the event is two
-	// days old (the time counts from the first failed try)
-	if err := engine.RunOnce(ctx); err == nil {
-		t.Fatal("the first failure must block the consumer")
+	// the first try fails: nothing kept, although the event is two days old
+	// (the time counts from the first failed try), and the consumer goes on
+	if err := engine.RunOnce(ctx); err != nil {
+		t.Fatalf("a failing reaction stops nothing: %v", err)
 	}
 	if got := pendingLetters(t, store); len(got) != 0 {
 		t.Fatalf("kept after one try: %+v", got)
 	}
-	if s := only(t, engine); s.State != Blocked {
-		t.Fatalf("state %v, want blocked", s.State)
+	if len(c.applied) != 2 || c.applied[1] != 3 {
+		t.Fatalf("the event after it applied at once: %v", c.applied)
 	}
-	// within the gap the pass skips it: no try, still blocked, no error
+	// within the gap the pass skips it: no try, no error
 	if err := engine.RunOnce(ctx); err != nil {
 		t.Fatalf("a pass inside the gap: %v", err)
 	}
@@ -112,18 +112,18 @@ func TestAFailingReactionIsRetriedWithGrowingGapsThenKeptAsADeadLetter(t *testin
 	if c.tries[2] != 3 {
 		t.Fatalf("tried %d times after the second gap, want 3", c.tries[2])
 	}
-	if s := only(t, engine); s.State != Blocked || *s.Checkpoint != 1 {
-		t.Fatalf("while retrying: %+v, want blocked at 1", s)
+	if s := only(t, engine); s.State != Current || *s.Checkpoint != 3 {
+		t.Fatalf("while retrying: %+v, want current at 3", s)
 	}
 
-	// an hour after the first try it is kept, and the consumer goes on
+	// an hour after the first try it is kept
 	*now = now.Add(time.Hour)
 	if err := engine.RunOnce(ctx); err != nil {
 		t.Fatalf("the pass that keeps it: %v", err)
 	}
 	letters := pendingLetters(t, store)
 	if len(letters) != 1 || letters[0].Consumer != "reactor:grant" || letters[0].EventPos != 2 ||
-		!strings.Contains(letters[0].Error, "key service is down") {
+		letters[0].Attempts != 4 || !strings.Contains(letters[0].Error, "key service is down") {
 		t.Fatalf("dead letters %+v, want position 2 of reactor:grant with its error", letters)
 	}
 	if len(c.applied) != 2 || c.applied[0] != 1 || c.applied[1] != 3 {
@@ -204,20 +204,21 @@ func TestWithNoDeadLetterStoreTheEventIsRetriedEveryPass(t *testing.T) {
 	}
 }
 
-type failingSink struct{}
+// failingSink reads as the store does, and can write nothing.
+type failingSink struct{ *events.Store }
 
-func (failingSink) AddDeadLetterHolding(context.Context, string, events.Event, error, []events.Stream) (int64, error) {
+func (failingSink) SaveReactionRetry(context.Context, events.ReactionRetry) (int64, error) {
 	return 0, errors.New("disk full")
 }
 
-func (failingSink) HoldingBefore(context.Context, events.Stream, int64) (int64, int64, bool, error) {
-	return 0, 0, false, nil
+func (failingSink) KeepReactionRetry(context.Context, string, events.Event, int64, error, []events.Stream) (int64, error) {
+	return 0, errors.New("disk full")
 }
 
 func TestADeadLetterThatCannotBeWrittenKeepsTheEventRetried(t *testing.T) {
 	ctx := context.Background()
-	_, engine, _ := asideEngine(t)
-	engine.DeadLetters = failingSink{}
+	store, engine, _ := asideEngine(t)
+	engine.DeadLetters = failingSink{store}
 	c := newAside(2, &wrapped{erased{}})
 	engine.Register(c)
 

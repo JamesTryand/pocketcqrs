@@ -338,10 +338,11 @@ still refuse.
   advances — a note that already exists is not a bug. Any other failure of
   the dispatched command (a concurrency conflict, a stream that fails to
   load, a failed append) is retried by the engine with growing gaps for
-  `--cqrsReactionRetryFor` (an hour by default), then dead-lettered, and the
-  reactor goes on; an erased data subject is dead-lettered at once (v0.41.0).
-  A later reaction to the same stream, from any reactor, waits behind it and
-  is kept behind it once it is kept; replay them in order (`retry all` does).
+  `--cqrsReactionRetryFor` (an hour by default), then dead-lettered; an erased
+  data subject is dead-lettered at once. The reactor goes on meanwhile
+  (v0.42.0): only later reactions to the same stream, from any reactor, wait,
+  and they go in event order once it applies, or are kept behind it once it
+  is kept; replay those in order (`retry all` does).
   A refusal holds nothing back.
 - **No schema, no barrier**: reactors declare nothing PocketBase-visible, so
   they activate in **running** mode like effect functions — no maintenance

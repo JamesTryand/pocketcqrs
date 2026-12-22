@@ -283,6 +283,9 @@ func migrate(db *sql.DB) error {
 	if _, err := db.Exec(deadLettersSchema); err != nil {
 		return err
 	}
+	if _, err := db.Exec(reactionRetriesSchema); err != nil {
+		return err
+	}
 
 	// v3: meta kv table (system mode, future platform flags)
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS meta (

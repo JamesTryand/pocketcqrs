@@ -589,7 +589,8 @@ advances — poison never blocks the log). So are **reactions** (Go and JS
 reactors, v0.41.0) that kept failing for any reason but their target's
 refusal: the engine retries one with growing gaps for
 `--cqrsReactionRetryFor` (an hour by default) before keeping it, and keeps a
-reaction for an erased data subject at once. A reaction's letter is replayed
+reaction for an erased data subject at once. One still being retried is not
+listed here: nobody has to act on it yet. A reaction's letter is replayed
 through the reactor running in the server, so retry it from the dashboard or
 the admin API; this command, running outside the server, leaves it as it was
 (its cause and attempts kept) and says no consumer of that name runs here.

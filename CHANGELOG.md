@@ -5,6 +5,34 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ## Unreleased
 
+### Changed
+
+- **Reactions bound for one stream run in the order of their events, whichever reactor makes them** (the hub's
+  QUESTIONS GO1 (b), the user, 2026-12-22). The engine takes every consumer that sets aside through the log together,
+  one event at a time, instead of each to the head in turn. Before, a later reaction could overtake an earlier one
+  whose reactor was behind: a revoke reached an entitlement before its grant, was refused, and the grant then applied.
+  Each reactor keeps its own name, checkpoint and command ids: nothing is applied again by the upgrade, and a reactor
+  behind the others catches up first.
+- **While a reaction is retried, only its streams wait** (GP1 (b)). A failing event is written to the event store as a
+  retry at its first failure (`events.ReactionRetry`; tables `reaction_retries` and `reaction_retry_holds`, added
+  when the store is opened writable), and its reactor goes on. Before, the reactor stopped on it for up to
+  `--cqrsReactionRetryFor`, holding back every stream it reacts to. What an event holds is unchanged: the streams of
+  its reactions not yet applied, the failed one and those after it in the same event.
+- **A reaction waiting behind one being retried goes in the pass that settles it** (GO3), not on a retry gap of its own.
+- **A restart no longer starts the retry time again**: it counts from the first failed try, kept in the store.
+- A reactor with a reaction being retried is `current`, not `blocked`: it is not stopped. The failure is logged at each
+  try, and a letter is written when the retry time is up, as before. `Engine.RunOnce` no longer returns it as an error.
+  A retry that cannot be written does stop the reactors, reported `blocked`.
+- A retry whose reactor no longer runs is kept as a dead letter once its time is up, so it never holds a stream for ever.
+- `consumers.DeadLetterSink` changed, for an embedder with a store of its own: it keeps the retries too
+  (`SaveReactionRetry`, `ReactionRetries`, `RetryHoldingBefore`, `SettleReactionRetry`, `KeepReactionRetry`), and no
+  longer has `AddDeadLetterHolding`. `*events.Store` satisfies it.
+
+### Known
+
+- A reactor added later starts at the beginning of the log, and the others wait while it catches up.
+- Going back to v0.41.0 with a retry unsettled loses it: that release does not read the table. Let them settle first.
+
 ### Notes on v0.41.0, corrected
 
 - The "Not yet released" line under v0.41.0's heading was left in at the tag; v0.41.0 was released with dotnetcqrs
@@ -19,6 +47,9 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Tests
 
+- `reactors/order_test.go` (commerce's shape: both events in one pass, a reactor retrying an earlier event, a restart)
+  and `consumers/reactions_test.go` (only the stream waits, the retry time across a restart, reactors at different
+  positions, a gone reactor, an event handed over twice). Each fails with its part taken out.
 - A replay of a letter whose consumer runs in the process but keeps no letters to replay (the outbound caller's) is
   left as it was, beside one whose consumer is gone (`adminapi/deadletter_reactor_test.go`); fails with that half
   taken out.

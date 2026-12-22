@@ -87,20 +87,28 @@ func (s *Store) AddDeadLetterHolding(ctx context.Context, consumer string, ev Ev
 	if s.readOnly {
 		return 0, ErrReadOnly
 	}
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return 0, err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
+	id, err := addDeadLetterHolding(ctx, tx, consumer, ev, 1, cause, holds)
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func addDeadLetterHolding(ctx context.Context, tx *sql.Tx, consumer string, ev Event, attempts int64, cause error, holds []Stream) (int64, error) {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return 0, err
+	}
 	now := nowString()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO dead_letters (consumer, event_pos, event, error, first_failed, last_failed)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		consumer, ev.Position, string(raw), cause.Error(), now, now)
+		`INSERT INTO dead_letters (consumer, event_pos, event, error, attempts, first_failed, last_failed)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		consumer, ev.Position, string(raw), cause.Error(), attempts, now, now)
 	if err != nil {
 		return 0, err
 	}
@@ -115,7 +123,7 @@ func (s *Store) AddDeadLetterHolding(ctx context.Context, consumer string, ev Ev
 			return 0, err
 		}
 	}
-	return id, tx.Commit()
+	return id, nil
 }
 
 // HoldingBefore finds the earliest pending dead letter holding stream whose

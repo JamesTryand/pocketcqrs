@@ -271,19 +271,22 @@ everything else, with `causationId`/`correlationId` metadata and
 deterministic target ids so retries are no-ops); any other failure (a write
 clash, a stream that fails to load or fold, a failed append) is retried by
 the engine with growing gaps (1s doubling to 5 min) for `--cqrsReactionRetryFor`
-(an hour by default), then kept as a dead letter, said at WARN, and the
-reactor goes on to the next event; a reaction for an erased data subject is
-kept at once, since no retry can succeed (v0.41.0; v0.40.x stopped the
-reactor until mended). Replay a dead letter once its cause is mended:
+(an hour by default), then kept as a dead letter, said at WARN; a reaction
+for an erased data subject is kept at once, since no retry can succeed. The
+retry is written to the event store at the first failure (v0.42.0), so the
+reactor goes on at once, and a restart forgets neither the retry nor its time. Replay a dead letter once its cause is mended:
 `deadletter retry`, the dashboard or the admin API, oldest first. An
 embedder of the engine sets `engine.DeadLetters` (the event store) for this;
 without it a failing reaction is retried every pass, for ever.
 
-A later reaction to the same stream waits behind a kept one (v0.41.0): the
-letter holds the streams its reactions not yet applied were bound for, and a
-reaction from any reactor to one of them at a later event is kept behind it at
-once, naming it; one behind a reaction still being retried waits, blocked,
-until that applies or is kept. A refusal holds nothing. Replay in order: a
+Reactions bound for one stream run in the order of their events, whichever
+reactor makes them (v0.42.0): the engine takes its reactors through the log
+together, one event at a time. A failing reaction holds the streams its event
+had not yet reached, and only later reactions to those wait: every other
+stream goes on. One waiting behind a reaction still being retried goes in the
+same pass that settles it; one behind a kept letter is kept behind it at once,
+naming it. A refusal holds nothing. A reactor added later, starting at the
+beginning of the log, catches up before the others go on. Replay in order: a
 later letter's replay is refused while the one ahead is pending, and
 `retry all` goes by event position. A reactor consumer of your own asks
 `consumers.Held` before each reaction and wraps a failure in
