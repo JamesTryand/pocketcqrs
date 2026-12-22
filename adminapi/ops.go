@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/jamestryand/pocketcqrs/authverify"
+	"github.com/jamestryand/pocketcqrs/consumers"
 	"github.com/jamestryand/pocketcqrs/events"
 )
 
@@ -199,6 +201,10 @@ type DeadLetterResult struct {
 	Resolved bool   `json:"resolved"`
 	Attempts int64  `json:"attempts,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// NotReplayed: nothing here can replay this letter (no consumer of that
+	// name runs here, or it keeps no letters to replay); it is left as it
+	// was, its own cause kept (v0.41.0).
+	NotReplayed bool `json:"notReplayed,omitempty"`
 }
 
 // FilterLetters narrows a dead-letter listing down to the entries matching
@@ -228,10 +234,14 @@ func (s *State) pendingDeadLetters(ctx context.Context, id int64) ([]events.Dead
 	return letters, nil
 }
 
-// RetryDeadLetters re-delivers each letter through the current function
-// code, resolving the ones that now succeed and recording an attempt on the
-// ones that do not — the same adjudication as `pocketcqrs deadletter retry`,
-// shared so the CLI and the HTTP API can never drift apart.
+// RetryDeadLetters re-delivers each letter through the current code,
+// resolving the ones that now succeed and recording an attempt on the ones
+// that do not — the same adjudication as `pocketcqrs deadletter retry`,
+// shared so the CLI and the HTTP API can never drift apart. An effect
+// function's letter ("fn:<name>") goes through the function runtime; any
+// other (a Go or JS reactor's, v0.41.0) through the engine's consumer of that
+// name (consumers.Engine.Redeliver), in the order given: replay the oldest
+// first.
 //
 // It holds reloadMu because a hot reload swaps FnRuntime wholesale: a
 // retry must run entirely against one runtime, not half of each.
@@ -239,21 +249,37 @@ func (s *State) RetryDeadLetters(ctx context.Context, letters []events.DeadLette
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 
-	if s.FnRuntime == nil {
-		return nil, errors.New("function runtime not initialized")
+	for _, dl := range letters {
+		if strings.HasPrefix(dl.Consumer, "fn:") && s.FnRuntime == nil {
+			return nil, errors.New("function runtime not initialized")
+		}
 	}
 
+	// in the order their events came: a reactor's letter waits behind an
+	// earlier one to the same stream (hub QUESTIONS GM4 (b)), so the earlier
+	// is replayed first and the later then goes
+	letters = append([]events.DeadLetter(nil), letters...)
+	sort.SliceStable(letters, func(i, j int) bool {
+		if letters[i].EventPos != letters[j].EventPos {
+			return letters[i].EventPos < letters[j].EventPos
+		}
+		return letters[i].ID < letters[j].ID
+	})
 	results := make([]DeadLetterResult, 0, len(letters))
 	for _, dl := range letters {
 		res := DeadLetterResult{ID: dl.ID, Consumer: dl.Consumer, Attempts: dl.Attempts}
-		// dead letters record the consumer name ("fn:<name>"); the runtime
-		// knows the function by its bare name
-		name := strings.TrimPrefix(dl.Consumer, "fn:")
-		if err := s.FnRuntime.RetryEventFunction(name, dl.Event); err != nil {
+		if err := s.redeliver(ctx, dl); err != nil {
 			res.Error = err.Error()
-			res.Attempts = dl.Attempts + 1
-			if serr := s.Store.FailDeadLetterRetry(ctx, dl.ID, err); serr != nil {
-				return nil, serr
+			if errors.Is(err, consumers.ErrNoConsumer) || errors.Is(err, consumers.ErrNotSetAside) {
+				// nothing here can replay it (its consumer is gone or runs
+				// elsewhere, or keeps no letters to replay): left as it was,
+				// its own cause kept
+				res.NotReplayed = true
+			} else {
+				res.Attempts = dl.Attempts + 1
+				if serr := s.Store.FailDeadLetterRetry(ctx, dl.ID, err); serr != nil {
+					return nil, serr
+				}
 			}
 		} else {
 			res.Resolved = true
@@ -264,4 +290,17 @@ func (s *State) RetryDeadLetters(ctx context.Context, letters []events.DeadLette
 		results = append(results, res)
 	}
 	return results, nil
+}
+
+// redeliver hands one dead letter to what failed on it: the function runtime
+// for an effect function's, the engine for a reactor's.
+func (s *State) redeliver(ctx context.Context, dl events.DeadLetter) error {
+	if name, ok := strings.CutPrefix(dl.Consumer, "fn:"); ok {
+		// the runtime knows the function by its bare name
+		return s.FnRuntime.RetryEventFunction(name, dl.Event)
+	}
+	if s.Engine == nil {
+		return fmt.Errorf("%w: %s (no engine runs here)", consumers.ErrNoConsumer, dl.Consumer)
+	}
+	return s.Engine.Redeliver(ctx, dl.Consumer, dl.Event)
 }

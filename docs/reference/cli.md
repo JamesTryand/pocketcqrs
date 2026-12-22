@@ -585,7 +585,14 @@ read of another aggregate's read model.
 
 Failed **effect-function** deliveries are captured with the full event
 envelope, error, attempt count and timestamps (the checkpoint still
-advances — poison never blocks the log).
+advances — poison never blocks the log). So are **reactions** (Go and JS
+reactors, v0.41.0) that kept failing for any reason but their target's
+refusal: the engine retries one with growing gaps for
+`--cqrsReactionRetryFor` (an hour by default) before keeping it, and keeps a
+reaction for an erased data subject at once. A reaction's letter is replayed
+through the reactor running in the server, so retry it from the dashboard or
+the admin API; this command, running outside the server, leaves it as it was
+(its cause and attempts kept) and says no consumer of that name runs here.
 
 ```sh
 pocketcqrs deadletter list [--all]   # pending (+ resolved with --all)
@@ -594,8 +601,14 @@ pocketcqrs deadletter dismiss <id>   # mark resolved without retrying
 ```
 
 Retry semantics: a successful retry resolves the letter; a failing one
-increments the attempt count and records the error. Projections do not
+increments the attempt count and records the error. Replay the oldest
+first: a reaction may depend on an earlier one. Projections do not
 dead-letter — they block at the failing event by design.
+
+A reaction's letter holds the streams its reactions had not yet reached
+(`list` shows them as `holds:`). A later reaction to one of those streams
+is kept behind it, naming it, and its replay is refused until the one ahead
+is resolved or dismissed; `retry all` replays by event position.
 
 The same three actions are on the HTTP API
 ([`POST /api/cqrs/deadletters/{id}/retry|dismiss`](gateway.md#operations)) and

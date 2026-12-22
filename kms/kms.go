@@ -98,6 +98,11 @@ func (e *SubjectErasedError) Error() string {
 	return fmt.Sprintf("data subject %q has been erased; a returning subject needs a new id, not this one", e.SubjectID)
 }
 
+// Permanent says no retry can succeed: an erased subject stays erased. A
+// reactor's engine keeps such a reaction as a dead letter at once
+// (consumers.IsPermanent).
+func (e *SubjectErasedError) Permanent() bool { return true }
+
 // KeyNotFoundError: an encrypt-shaped call hit a subject with no key yet —
 // the caller skipped EnsureKey. A programming error to fix at the call site
 // (the gateway answers 500), not an expected runtime state; contrast

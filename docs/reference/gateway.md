@@ -402,8 +402,8 @@ lastPosition, updated }] }`, ordered by aggregate and stream id.
 GET /api/cqrs/deadletters?all=
 ```
 
-Failed function deliveries: `{ "deadLetters": [...] }` — pending only unless
-`all=1`.
+Failed function deliveries, and reactions kept after the engine's retries
+(v0.41.0): `{ "deadLetters": [...] }` — pending only unless `all=1`.
 
 ```
 POST /api/cqrs/deadletters/{id}/retry
@@ -412,7 +412,8 @@ POST /api/cqrs/deadletters/{id}/dismiss
 ```
 
 `retry` re-delivers the captured event envelope through the **current**
-function code — fix the function, reload it, then retry. It answers
+code (an effect function's through the function, a reactor's through the
+reactor) — fix the cause, then retry. It answers
 `200` with
 
 ```json

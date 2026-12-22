@@ -293,6 +293,16 @@ func (fn *eventFunction) run(ctx context.Context, ev events.Event) {
 	}
 }
 
+// warnf says something a person should act on: at WARN when a warn logger is
+// installed (SetWarn), else through the ordinary logger.
+func (r *GojaRuntime) warnf(msg string, args ...any) {
+	if r.warn != nil {
+		r.warn(msg, args...)
+		return
+	}
+	r.logger(msg, args...)
+}
+
 // deadLetter records a failed delivery if a store is installed.
 func (r *GojaRuntime) deadLetter(ctx context.Context, consumer string, ev events.Event, cause error) {
 	if r.store == nil {

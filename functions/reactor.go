@@ -8,6 +8,7 @@ import (
 
 	"github.com/dop251/goja"
 
+	"github.com/jamestryand/pocketcqrs/consumers"
 	"github.com/jamestryand/pocketcqrs/decider"
 	"github.com/jamestryand/pocketcqrs/events"
 	"github.com/jamestryand/pocketcqrs/reactors"
@@ -56,12 +57,22 @@ func (s *ReactorSpec) Name() string { return "fn-reactor:" + s.Reactor }
 // there is nothing to fold.
 func (s *ReactorSpec) IsEffect() bool { return true }
 
+// SetsAside implements consumers.SetsAside, as a Go reactor does: a reaction
+// that keeps failing for any reason but its target's refusal is kept as a
+// dead letter after the engine's retries, and the reactor goes on.
+func (s *ReactorSpec) SetsAside() bool { return true }
+
 // Apply implements consumers.Consumer: runs reactTo() for a matching event and
 // dispatches whatever it returned.
 //
-// A reactor that throws is dead-lettered, like an effect function and unlike
-// a projection: it causes writes, so it is effect-tier at most, and a poison
-// reaction must not block the log.
+// A reactor that throws is dead-lettered at once, like an effect function and
+// unlike a projection: it causes writes, so it is effect-tier at most, a poison
+// reaction must not block the log, and retrying would repeat any outside call
+// it made ($http is never retried). What it dispatches that fails for any
+// reason but a refusal goes back to the engine, which retries it and then
+// keeps it as a dead letter (v0.41.0). While a person replays a letter
+// (consumers.Redelivering) the error is returned instead, so the replay keeps
+// the one letter and counts the attempt.
 func (s *ReactorSpec) Apply(ctx context.Context, ev events.Event) error {
 	if !contains(s.EventTypes, ev.Type) {
 		return nil
@@ -78,14 +89,20 @@ func (s *ReactorSpec) Apply(ctx context.Context, ev events.Event) error {
 
 	result, err := rt.runReactor(s, ev)
 	if err != nil {
-		rt.logger("reactor failed, dead-lettered",
+		if consumers.Redelivering(ctx) {
+			return err
+		}
+		rt.warnf("reactor failed, dead-lettered",
 			"reactor", s.Reactor, "position", ev.Position, "error", err)
 		rt.deadLetter(ctx, s.Name(), ev, err)
 		return nil
 	}
 	reactions, ignored, err := normalizeDispatches(result)
 	if err != nil {
-		rt.logger("reactor returned an unusable dispatch, dead-lettered",
+		if consumers.Redelivering(ctx) {
+			return err
+		}
+		rt.warnf("reactor returned an unusable dispatch, dead-lettered",
 			"reactor", s.Reactor, "position", ev.Position, "error", err)
 		rt.deadLetter(ctx, s.Name(), ev, err)
 		return nil

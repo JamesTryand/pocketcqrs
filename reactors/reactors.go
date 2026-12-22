@@ -68,6 +68,13 @@ func (c *consumer) Apply(ctx context.Context, ev events.Event) error {
 // on.
 func (c *consumer) IsEffect() bool { return true }
 
+// SetsAside implements consumers.SetsAside: a reaction that keeps failing for
+// any reason but its target's refusal is retried with growing gaps, then
+// kept as a dead letter a person can replay, and the reactor goes on; an
+// erased data subject is kept at once (v0.41.0; the venture hub's QUESTIONS
+// GM1). Before, it stopped the reactor until mended.
+func (c *consumer) SetsAside() bool { return true }
+
 // Fold implements consumers.Folder: the reactor sees the imported event, so
 // whatever it folds from its events stays right, and its reactions are
 // dropped.
@@ -130,6 +137,21 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 	if warn == nil {
 		warn = logger
 	}
+	// what the reactions from i on were bound for: a failure holds them, so a
+	// later reaction to one of them keeps its order behind this event (hub
+	// QUESTIONS GM4 (b)); those already applied hold nothing
+	rest := func(i int) []events.Stream {
+		var out []events.Stream
+		seen := map[events.Stream]bool{}
+		for _, r := range reactions[i:] {
+			s := events.Stream{Aggregate: r.Aggregate, ID: r.ID}
+			if r.ID != "" && !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+		return out
+	}
 	for i, reaction := range reactions {
 		// No target id: the event lacks the field its model names as the
 		// target (targetIdField). Permanent, like an unknown aggregate, so
@@ -182,6 +204,19 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 			}
 		}
 
+		// An earlier reaction to the same stream, by any reactor here, kept as
+		// a dead letter or still being retried: this one waits behind it, so
+		// the stream's reactions keep their order (hub QUESTIONS GM4 (b)).
+		// Behind a dead letter it is kept as one at once; replaying in order
+		// recovers both.
+		if err := consumers.Held(ctx, events.Stream{Aggregate: reaction.Aggregate, ID: reaction.ID}, ev.Position); err != nil {
+			logger("reaction waits behind an earlier one to the same stream",
+				"reactor", name, "cause", ev.ID,
+				"target", reaction.Aggregate+"/"+reaction.ID, "command", reaction.Command.Name,
+				"error", err)
+			return consumers.Hold(err, rest(i))
+		}
+
 		_, err := registry.HandleWithMeta(ctx, reaction.Aggregate, reaction.ID, reaction.Command, meta)
 		switch {
 		case err == nil:
@@ -191,7 +226,7 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 		case errors.Is(err, events.ErrConcurrency):
 			// the target stream moved between load and append; stop and
 			// retry the whole event next pass
-			return err
+			return consumers.Hold(err, rest(i))
 		case errors.Is(err, decider.ErrUnknownAggregate):
 			// PERMANENT wiring fault, not a domain refusal: no redelivery
 			// can ever succeed, so logging this at the same level as the
@@ -229,14 +264,17 @@ func Dispatch(ctx context.Context, registry Dispatcher, name string, ev events.E
 			// decide never reached one, or the append failed. Nothing was
 			// decided, so dropping it would lose the reaction (a payment
 			// neither delivered nor held). Stop and retry the whole event
-			// next pass, as a write clash is (hub QUESTIONS GG1 (1)). A
-			// stream that can never be folded stops this reactor until a
-			// person mends it, and says so at WARN on every pass.
+			// next pass, as a write clash is (hub QUESTIONS GG1 (1)). Under
+			// the engine, a reactor sets aside (consumers.SetsAside): the
+			// event is retried with growing gaps, then kept as a dead letter
+			// a person can replay, and the reactor goes on; a permanent
+			// failure (an erased data subject) is kept at once (v0.41.0; hub
+			// QUESTIONS GM1).
 			warn("reaction failed and is retried: not a refusal",
 				"reactor", name, "cause", ev.ID,
 				"target", reaction.Aggregate+"/"+reaction.ID, "command", reaction.Command.Name,
 				"error", err)
-			return err
+			return consumers.Hold(err, rest(i))
 		}
 	}
 	return nil

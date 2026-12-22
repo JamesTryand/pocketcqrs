@@ -586,6 +586,17 @@ func Run(opts Options) {
 		"how long an Idempotency-Key's recorded 200 is kept for replay before it is pruned; "+
 			"the gateway contract asks for at least 7 days (168h, the default)",
 	)
+	var reactionRetryFor time.Duration
+	app.RootCmd.PersistentFlags().DurationVar(
+		&reactionRetryFor,
+		"cqrsReactionRetryFor",
+		consumers.DefaultRetryFor,
+		"how long a reaction that fails for any reason but its target's refusal is retried, with "+
+			"growing gaps, before it is kept as a dead letter and its reactor goes on to the next "+
+			"event; a reaction for an erased data subject is kept at once. Replay a dead letter "+
+			"once its cause is mended (deadletter retry, the dashboard or the admin API). "+
+			"Zero or less is the default, an hour.",
+	)
 	var commandQueueMaxDepth int
 	app.RootCmd.PersistentFlags().IntVar(
 		&commandQueueMaxDepth,
@@ -880,6 +891,12 @@ func Run(opts Options) {
 			c.Engine = consumers.NewEngine(store, engineLogger)
 		}
 		c.Engine.LagThreshold = lagThreshold
+		// reactors (master only) keep an event that keeps failing as a dead
+		// letter after this long, and go on (v0.41.0; hub QUESTIONS GM1)
+		if runsSideEffects(c.role) {
+			c.Engine.DeadLetters = store
+			c.Engine.RetryFor = reactionRetryFor
+		}
 		// projection rebuilds are requests this engine consumes between its
 		// passes; the requests live in this node's own data.db
 		rebuilds, err := projections.NewRebuildRequests(e.App.DB())
