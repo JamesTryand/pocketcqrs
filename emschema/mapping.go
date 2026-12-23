@@ -3,6 +3,7 @@ package emschema
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -56,6 +57,7 @@ func Map(doc *Document, opts Options) (*Mapped, error) {
 	m := &mapper{doc: doc, opts: opts, rep: rep, byAggregate: map[string]*scaffold.Domain{}}
 	m.mapSlices()
 	m.mapReadModels()
+	m.mapForEachRows()
 	if err := rep.Err(); err != nil {
 		return &Mapped{Report: rep}, err
 	}
@@ -304,7 +306,11 @@ func (m *mapper) mapAutomation(s Slice) {
 	if !ok {
 		return
 	}
-	if !m.checkTarget(s, s.CommandID, cmd) {
+	if s.ForEach != nil {
+		if !m.checkForEach(s, cmd) {
+			return
+		}
+	} else if !m.checkTarget(s, s.CommandID, cmd) {
 		return
 	}
 	var gaveUpCmd Command
@@ -354,10 +360,20 @@ func (m *mapper) mapAutomation(s Slice) {
 	target := m.domain(agg)
 	hasCreate := crossAggregate && m.hasCreateEvidence(s, agg)
 	isCreate := hasCreate && !m.hasUpdateEvidence(s, agg)
-	c := m.command(agg, s.CommandID, cmd, s.ResultEventIDs, isCreate, !hasCreate)
-	c.CanBeginAgain = isCreate && m.hasBeginAgainEvidence(s, agg)
-	c.Outcomes = m.mapOutcomes(s, s.ResultEventIDs, c.Events)
-	target.Commands = append(target.Commands, c)
+	if owner, shared := m.definedBy(s); shared {
+		// another slice defines the command (a person sends it too): the
+		// automation only sends it, so it may not say otherwise what it records
+		if !sameIDs(owner.EventIDs, s.ResultEventIDs) {
+			m.rep.errorf("automation %q sends %q, which slice %q defines, but its resultEventIds (%s) are not that slice's "+
+				"eventIds (%s)", s.ID, s.CommandID, owner.ID, strings.Join(s.ResultEventIDs, ", "), strings.Join(owner.EventIDs, ", "))
+			return
+		}
+	} else {
+		c := m.command(agg, s.CommandID, cmd, s.ResultEventIDs, isCreate, !hasCreate)
+		c.CanBeginAgain = isCreate && m.hasBeginAgainEvidence(s, agg)
+		c.Outcomes = m.mapOutcomes(s, s.ResultEventIDs, c.Events)
+		target.Commands = append(target.Commands, c)
+	}
 	if s.Effect != nil {
 		g := s
 		g.Outcomes = s.Effect.GaveUp.Outcomes
@@ -398,12 +414,169 @@ func (m *mapper) mapAutomation(s Slice) {
 	// prefix plus the trigger's id), which could never reach an existing
 	// stream named by a field.
 	m.domain(source).Reactors = append(m.domain(source).Reactors, scaffold.Reactor{
-		Name:      LowerFirst(scaffold.SanitizeName(TypeName(s.Name, s.ID))),
+		Name:      reactorName(s),
+		ForEach:   m.mapForEach(s, cmd),
 		On:        triggers,
 		Aggregate: agg,
 		Command:   m.commandName(s.CommandID),
 		IDField:   scaffold.SanitizeName(s.TargetIDField),
 	})
+}
+
+// definedBy is the stateChange slice that already defines the command an
+// automation sends, when the automation says nothing of its own about it: no
+// scenario of the command, no outcomes, no call out. One that does say
+// something still defines the command itself, as before.
+func (m *mapper) definedBy(s Slice) (Slice, bool) {
+	if s.Effect != nil || len(s.Outcomes) > 0 {
+		return Slice{}, false
+	}
+	for _, sc := range s.Scenarios {
+		if sc.Kind != KindAutomation {
+			return Slice{}, false
+		}
+	}
+	for _, o := range m.doc.Slices {
+		if o.Pattern == PatternStateChange && o.CommandID == s.CommandID {
+			return o, true
+		}
+	}
+	return Slice{}, false
+}
+
+func sameIDs(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(slices.Compact(x), slices.Compact(y))
+}
+
+// reactorName is the generated reactor's name, for the file and the check.
+func reactorName(s Slice) string {
+	return LowerFirst(scaffold.SanitizeName(TypeName(s.Name, s.ID)))
+}
+
+// checkForEach refuses a forEach (schema 6.5.0) whose rows a reactor can't
+// make or whose fields don't line up: the target and each match field are the
+// row's, what they equal is on every trigger, and each command field comes
+// from the row or else the trigger, of the same type.
+func (m *mapper) checkForEach(s Slice, cmd Command) bool {
+	rmID := s.ForEach.ReadModelID
+	rm := m.doc.ReadModels[rmID]
+	ok := true
+	fail := func(format string, args ...any) {
+		m.rep.errorf("automation %q: forEach "+format, append([]any{s.ID}, args...)...)
+		ok = false
+	}
+	if rm.Projection == ProjectionHand {
+		fail("over read model %q, whose projection is hand-written: its rows can't be made from its declarations", rmID)
+	}
+	if rm.RowsPerListItem != nil {
+		fail("over read model %q, which has rowsPerListItem: not supported", rmID)
+	}
+	for _, f := range rm.Fields {
+		if f.PII {
+			fail("over read model %q, whose %q is personal data: name a read model of ids only", rmID, f.Name)
+		}
+	}
+	target := s.TargetIDField
+	rowTarget, found := docField(rm.Fields, target)
+	if !found {
+		fail("needs its targetIdField %q to be a field of read model %q", target, rmID)
+	} else if cardinality(rowTarget) != "single" || rowTarget.Type != "string" {
+		fail("needs its targetIdField %q to be a single string on read model %q, not %s", target, rmID, fieldShape(rowTarget))
+	}
+	if fd, found := docField(cmd.Fields, target); !found || !fd.IDAttribute {
+		fail("needs command %q to declare %q with idAttribute: true, the identity of the stream it acts on", s.CommandID, target)
+	}
+	if len(s.ForEach.Match) == 0 {
+		fail("matches nothing: pair at least one field of %q with the trigger's", rmID)
+	}
+	for _, rowField := range sortedKeys(s.ForEach.Match) {
+		eventField := s.ForEach.Match[rowField]
+		rf, found := docField(rm.Fields, rowField)
+		if !found {
+			fail("matches %q, which is not a field of read model %q", rowField, rmID)
+			continue
+		}
+		if cardinality(rf) != "single" {
+			fail("matches %q, which is a list on read model %q", rowField, rmID)
+		}
+		for _, id := range s.TriggerEventIDs {
+			ef, found := docField(m.doc.Events[id].Fields, eventField)
+			if !found {
+				fail("matches %q to %q, which is not a field of trigger event %q", rowField, eventField, id)
+			} else if fieldShape(ef) != fieldShape(rf) {
+				fail("matches %q (%s) to %q of trigger event %q (%s): they must be the same type",
+					rowField, fieldShape(rf), eventField, id, fieldShape(ef))
+			}
+		}
+	}
+	for _, cf := range cmd.Fields {
+		if rf, found := docField(rm.Fields, cf.Name); found {
+			if fieldShape(rf) != fieldShape(cf) {
+				fail("gives command %q its %q from read model %q, but it is %s there and %s on the command",
+					s.CommandID, cf.Name, rmID, fieldShape(rf), fieldShape(cf))
+			}
+			continue
+		}
+		for _, id := range s.TriggerEventIDs {
+			ef, found := docField(m.doc.Events[id].Fields, cf.Name)
+			if !found {
+				m.rep.warnf("automation %q: command %q's %q is on neither read model %q nor trigger event %q, so it is sent without it",
+					s.ID, s.CommandID, cf.Name, rmID, id)
+			} else if fieldShape(ef) != fieldShape(cf) {
+				fail("gives command %q its %q from trigger event %q, but it is %s there and %s on the command",
+					s.CommandID, cf.Name, id, fieldShape(ef), fieldShape(cf))
+			}
+		}
+	}
+	return ok
+}
+
+// mapForEach carries forEach through; its rows are filled in by
+// mapForEachRows, once the read models are mapped.
+func (m *mapper) mapForEach(s Slice, cmd Command) *scaffold.ForEach {
+	if s.ForEach == nil {
+		return nil
+	}
+	rm := m.doc.ReadModels[s.ForEach.ReadModelID]
+	out := &scaffold.ForEach{Collection: scaffold.SanitizeName(ReadModelCollectionName(rm.Name, s.ForEach.ReadModelID))}
+	for _, k := range sortedKeys(s.ForEach.Match) {
+		out.Match = append(out.Match, scaffold.FieldMatch{Row: scaffold.SanitizeName(k), Event: scaffold.SanitizeName(s.ForEach.Match[k])})
+	}
+	for _, cf := range cmd.Fields {
+		name := scaffold.SanitizeName(cf.Name)
+		if _, found := docField(rm.Fields, cf.Name); found {
+			out.FromRow = append(out.FromRow, name)
+		} else {
+			out.FromEvent = append(out.FromEvent, name)
+		}
+	}
+	return out
+}
+
+// mapForEachRows gives each forEach reactor the read model its rows follow.
+func (m *mapper) mapForEachRows() {
+	byCollection := map[string]scaffold.ReadModel{}
+	for _, d := range m.byAggregate {
+		for _, rm := range d.ReadModels {
+			byCollection[rm.Collection] = rm
+		}
+	}
+	for _, d := range m.byAggregate {
+		for _, r := range d.Reactors {
+			if r.ForEach == nil {
+				continue
+			}
+			rm, ok := byCollection[r.ForEach.Collection]
+			if !ok {
+				m.rep.errorf("automation %q: forEach's read model %q was not generated", r.Name, r.ForEach.Collection)
+				continue
+			}
+			r.ForEach.Rows = rm
+		}
+	}
 }
 
 // checkTarget refuses an automation that doesn't say where its command goes

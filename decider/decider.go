@@ -293,6 +293,12 @@ func (r *Registry) CommandApplied(ctx context.Context, aggregate, aggregateID, c
 	return r.store.CommandApplied(ctx, aggregate, aggregateID, commandID, afterPosition)
 }
 
+// EventsBefore reads the log below a position (events.Store.EventsBefore),
+// for a reactor whose reaction depends on rows made of earlier events.
+func (r *Registry) EventsBefore(ctx context.Context, types []string, before int64) ([]events.Event, error) {
+	return r.store.EventsBefore(ctx, types, before)
+}
+
 // Handle loads the stream, folds it into state, decides the command and
 // appends the resulting events with optimistic concurrency.
 //

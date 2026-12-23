@@ -3,7 +3,9 @@ package functions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -38,10 +40,64 @@ type ReactorSpec struct {
 	Dispatches []string
 	// Target is the declared //@target: the triggering event's field that
 	// names the target stream (eventmodelschema 5.0.0 targetIdField).
-	Target  string
+	Target string
+	// Rows is the declared //@rows: the projection, by the file's own
+	// project(event), of the rows reactTo(event, rows) is given. Nil without it.
+	Rows    *ProjectionSpec
 	Prog    *goja.Program
 	runtime *GojaRuntime
 }
+
+// rowsSpec is a parsed //@rows directive.
+type rowsSpec struct {
+	name, key string
+	on        []string
+}
+
+// eventsBefore reads the log below a position: a registry's or a store's.
+type eventsBefore func(ctx context.Context, types []string, before int64) ([]events.Event, error)
+
+// rowsFor is the reactor's rows as they stood just before ev, ordered by key.
+//
+// They are folded from the log, never read from the read model of the same
+// name: that lags, while the events below ev's position are settled, so a
+// retry of ev gets the rows its first attempt had. Reading them costs one
+// query over those event types per triggering event.
+func (s *ReactorSpec) rowsFor(ctx context.Context, before eventsBefore, ev events.Event) ([]any, error) {
+	if s.Rows == nil {
+		return nil, nil
+	}
+	history, err := before(ctx, s.Rows.EventTypes, ev.Position)
+	if err != nil {
+		return nil, fmt.Errorf("reactor %s: reading the events its rows are made of: %w", s.Reactor, err)
+	}
+	return s.foldRows(history)
+}
+
+func (s *ReactorSpec) foldRows(history []events.Event) ([]any, error) {
+	run, err := runProjectionOver(s.Rows, history)
+	if err != nil {
+		return nil, &rowsError{fmt.Errorf("reactor %s: its rows: %w", s.Reactor, err)}
+	}
+	byKey := run.Rows[s.Rows.Schemas[0].Collection]
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	rows := make([]any, 0, len(keys))
+	for _, k := range keys {
+		rows = append(rows, byKey[k])
+	}
+	return rows, nil
+}
+
+// rowsError is project() failing over the history: the code's fault, which no
+// retry mends, unlike a failed read.
+type rowsError struct{ err error }
+
+func (e *rowsError) Error() string { return e.err.Error() }
+func (e *rowsError) Unwrap() error { return e.err }
 
 // Name implements consumers.Consumer — and is the durable checkpoint key.
 //
@@ -87,7 +143,15 @@ func (s *ReactorSpec) Apply(ctx context.Context, ev events.Event) error {
 		return fmt.Errorf("functions: reactor %s: no decider registry installed (call SetRegistry)", s.Reactor)
 	}
 
-	result, err := rt.runReactor(s, ev)
+	rows, err := s.rowsFor(ctx, registry.EventsBefore, ev)
+	var broken *rowsError
+	if err != nil && !errors.As(err, &broken) {
+		return err // the log could not be read: the engine retries
+	}
+	var result any
+	if err == nil {
+		result, err = rt.runReactor(s, ev, rows)
+	}
 	if err != nil {
 		if consumers.Redelivering(ctx) {
 			return err
@@ -191,14 +255,19 @@ func buildReactorSpec(rt *GojaRuntime, filename string, src string, t triggers) 
 	if err != nil {
 		return nil, fmt.Errorf("functions: compile %s: %w", filename, err)
 	}
-	return &ReactorSpec{
+	spec := &ReactorSpec{
 		Reactor:    name,
 		EventTypes: t.reactor,
 		Dispatches: t.dispatches,
 		Target:     t.target,
 		Prog:       prog,
 		runtime:    rt,
-	}, nil
+	}
+	if t.rows != nil {
+		spec.Rows = &ProjectionSpec{Name: spec.Name() + " rows", EventTypes: t.rows.on, Prog: prog, runtime: rt,
+			Schemas: []*SchemaSpec{{Collection: t.rows.name, Key: t.rows.key}}}
+	}
+	return spec, nil
 }
 
 // LoadReactorSource loads a JS reactor from source held in memory (the
@@ -221,7 +290,7 @@ func LoadReactorSource(rt *GojaRuntime, name, src string) (*ReactorSpec, error) 
 // is. Delivery is at-least-once, so a replay must produce the SAME
 // reactions — an unseeded random would make a retry dispatch something
 // different from the attempt it is retrying.
-func (r *GojaRuntime) runReactor(spec *ReactorSpec, ev events.Event) (result any, err error) {
+func (r *GojaRuntime) runReactor(spec *ReactorSpec, ev events.Event, rows []any) (result any, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			result = nil
@@ -261,7 +330,11 @@ func (r *GojaRuntime) runReactor(spec *ReactorSpec, ev events.Event) (result any
 	if !ok {
 		return nil, fmt.Errorf("reactor %s does not define reactTo(event)", spec.Reactor)
 	}
-	v, err := reactTo(goja.Undefined(), vm.ToValue(event))
+	args := []goja.Value{vm.ToValue(event)}
+	if spec.Rows != nil {
+		args = append(args, vm.ToValue(rows))
+	}
+	v, err := reactTo(goja.Undefined(), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -374,27 +447,61 @@ func DryRunReactor(store *events.Store, spec *ReactorSpec) (*ReactorDryRun, erro
 				continue
 			}
 			out.Events++
-			result, err := spec.runtime.runReactor(spec, ev)
+			rows, err := spec.rowsFor(ctx, store.EventsBefore, ev)
 			if err != nil {
-				return nil, fmt.Errorf("dryrun: reactor %s failed at event %d: %w", spec.Reactor, ev.Position, err)
+				return nil, fmt.Errorf("dryrun: %w", err)
 			}
-			reactions, ignored, err := normalizeDispatches(result)
-			if err != nil {
-				return nil, fmt.Errorf("dryrun: reactor %s at event %d: %w", spec.Reactor, ev.Position, err)
-			}
-			out.IgnoredValues += ignored
-			for _, r := range reactions {
-				out.Dispatches = append(out.Dispatches, DispatchPreview{
-					CausedBy:  ev.Position,
-					Aggregate: r.Aggregate,
-					ID:        r.ID,
-					Command:   r.Command.Name,
-					Payload:   r.Command.Payload,
-				})
+			if err := out.react(spec, ev, rows); err != nil {
+				return nil, err
 			}
 		}
 	}
 	return out, nil
+}
+
+func (out *ReactorDryRun) react(spec *ReactorSpec, ev events.Event, rows []any) error {
+	result, err := spec.runtime.runReactor(spec, ev, rows)
+	if err != nil {
+		return fmt.Errorf("dryrun: reactor %s failed at event %d: %w", spec.Reactor, ev.Position, err)
+	}
+	reactions, ignored, err := normalizeDispatches(result)
+	if err != nil {
+		return fmt.Errorf("dryrun: reactor %s at event %d: %w", spec.Reactor, ev.Position, err)
+	}
+	out.IgnoredValues += ignored
+	for _, r := range reactions {
+		out.Dispatches = append(out.Dispatches, DispatchPreview{
+			CausedBy:  ev.Position,
+			Aggregate: r.Aggregate,
+			ID:        r.ID,
+			Command:   r.Command.Name,
+			Payload:   r.Command.Payload,
+		})
+	}
+	return nil
+}
+
+// DryRunReactorOver reports what a candidate reactor would dispatch for the
+// last event of fixture, the ones before it being the history its rows are
+// made of. No store is read.
+func DryRunReactorOver(spec *ReactorSpec, fixture []events.Event) (*ReactorDryRun, error) {
+	out := &ReactorDryRun{Reactor: spec.Reactor}
+	if len(fixture) == 0 {
+		return out, nil
+	}
+	ev := fixture[len(fixture)-1]
+	if !contains(spec.EventTypes, ev.Type) {
+		return out, nil
+	}
+	out.Events = 1
+	var rows []any
+	if spec.Rows != nil {
+		var err error
+		if rows, err = spec.foldRows(fixture[:len(fixture)-1]); err != nil {
+			return nil, err
+		}
+	}
+	return out, out.react(spec, ev, rows)
 }
 
 // compile-time proof that a spec really is a consumer

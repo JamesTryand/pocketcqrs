@@ -748,6 +748,33 @@ func (s *Store) QueryEvents(ctx context.Context, q EventQuery) ([]Event, error) 
 	return s.upcastEvents(evs)
 }
 
+// EventsBefore returns every event of the given types below position before,
+// in ascending order, upcast as Poll's are: what a consumer handling the
+// event at before folds to know how things stood then. The answer for one
+// position never changes, so a retry sees what the first attempt saw.
+func (s *Store) EventsBefore(ctx context.Context, types []string, before int64) ([]Event, error) {
+	if len(types) == 0 {
+		return nil, nil
+	}
+	args := []any{before}
+	for _, t := range types {
+		args = append(args, t)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT position, id, aggregate, aggregate_id, sequence, type, data, metadata, version, created
+		 FROM events WHERE position < ? AND type IN (?`+strings.Repeat(", ?", len(types)-1)+`) ORDER BY position`,
+		args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	evs, err := scanEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	return s.upcastEvents(evs)
+}
+
 // SetUpcaster installs the read-path upcaster: every event handed out by
 // LoadStream, Poll and QueryEvents is passed through it, so all consumers —
 // deciders, projections, functions, reactors, feed readers — see events at

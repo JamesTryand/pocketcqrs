@@ -287,6 +287,20 @@ on the consumer in the catalog (`target`), and `pocketcqrs schema export` needs 
 to describe the automation: a reactor without it contributes no automation slice,
 and the export says so.
 
+## `//@rows <name> <key> on <EventType...>`
+
+Optional, reactors only: gives `reactTo` the rows a set of events makes, as they
+stood just before the triggering event. The file also defines `project(event)`,
+which returns the same row ops a projection's does, and is called as
+`reactTo(event, rows)`: the rows ordered by key, each with its key in `<key>`. A
+reactor generated from an automation with `forEach` (eventmodelschema 6.5.0)
+declares it.
+
+The rows are made from the event log on each triggering event, never read from a
+collection: a read model lags, and a redelivery must see the rows the first
+attempt saw. The cost is one query over those event types each time, so it suits
+triggers that are rare beside the rows' own events.
+
 ## `//@produces <Command> <EventType...>`
 
 Optional, deciders only: the events a given command may append.

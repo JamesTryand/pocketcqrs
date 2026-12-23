@@ -134,6 +134,9 @@ func declaration(name string, t triggers) (*Declaration, error) {
 	if t.target != "" && len(t.reactor) == 0 {
 		return nil, fmt.Errorf("functions: %s: //@target requires //@trigger reactor", name)
 	}
+	if t.rows != nil && len(t.reactor) == 0 {
+		return nil, fmt.Errorf("functions: %s: //@rows requires //@trigger reactor", name)
+	}
 	if len(t.produces) > 0 {
 		if t.decider == "" {
 			return nil, fmt.Errorf("functions: %s: //@produces requires //@trigger decider", name)
@@ -457,6 +460,7 @@ type triggers struct {
 	reactor      []string            // //@trigger reactor <EventTypes...>
 	dispatches   []string            // //@dispatches <aggregate>/<Command>... (optional)
 	target       string              // //@target <field>: the event field naming the target stream (optional)
+	rows         *rowsSpec           // //@rows <name> <key> on <EventTypes...>: rows a reactor folds from the log (optional)
 	transforms   []TransformSpec
 	hand         string   // //@hand <file>: the decider's hand-written hooks, compiled in
 	hooks        []string // //@hooks <name...>: what the hand file must define
@@ -468,7 +472,7 @@ type triggers struct {
 func (t triggers) empty() bool {
 	return len(t.eventTypes) == 0 && !t.isHTTP && t.cron == "" && t.projection == "" && len(t.schemas) == 0 &&
 		t.decider == "" && len(t.handles) == 0 && len(t.commands) == 0 && len(t.transforms) == 0 &&
-		len(t.reactor) == 0 && len(t.dispatches) == 0 && t.target == "" && len(t.produces) == 0 && len(t.rules) == 0 &&
+		len(t.reactor) == 0 && len(t.dispatches) == 0 && t.target == "" && t.rows == nil && len(t.produces) == 0 && len(t.rules) == 0 &&
 		t.hand == "" && len(t.hooks) == 0 && len(t.authorize) == 0
 }
 
@@ -637,6 +641,18 @@ func parseTriggers(src string) (triggers, error) {
 				return t, fmt.Errorf("//@target declared twice")
 			}
 			t.target = fields[1]
+		case "rows":
+			// //@rows <name> <key> on <EventTypes...>: the reactor's rows,
+			// folded from the log by the file's own project(event), as they
+			// stood just before the triggering event (eventmodelschema 6.5.0
+			// forEach). reactTo(event, rows) gets them, ordered by key.
+			if len(fields) < 5 || fields[3] != "on" {
+				return t, fmt.Errorf("//@rows wants: rows <name> <key> on <EventTypes...>")
+			}
+			if t.rows != nil {
+				return t, fmt.Errorf("//@rows declared twice")
+			}
+			t.rows = &rowsSpec{name: fields[1], key: fields[2], on: append([]string(nil), fields[4:]...)}
 		case "dispatches":
 			if len(fields) < 2 {
 				return t, fmt.Errorf("//@dispatches wants: dispatches <aggregate>/<Command>...")

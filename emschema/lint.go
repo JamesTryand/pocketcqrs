@@ -2,6 +2,7 @@ package emschema
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -306,6 +307,14 @@ func lintSlice(doc *Document, s Slice, swimlanes map[string]bool, r *Report) {
 		forbid("screenId", s.ScreenID != "")
 		forbid("eventIds", len(s.EventIDs) > 0)
 		forbid("ingressId", s.IngressID != "")
+		if s.ForEach != nil {
+			if _, ok := doc.ReadModels[s.ForEach.ReadModelID]; !ok {
+				r.errorf("slice %q: forEach references read model %q, which does not exist", s.ID, s.ForEach.ReadModelID)
+			}
+			if s.Delay != nil || s.Effect != nil {
+				r.errorf("slice %q: forEach is not with delay or effect", s.ID)
+			}
+		}
 		if s.Effect != nil {
 			requireCommand(s.Effect.GaveUp.CommandID)
 			requireEvents("effect.gaveUp.resultEventIds", s.Effect.GaveUp.ResultEventIDs)
@@ -329,8 +338,10 @@ func sortedOutputIDs(doc *Document) []string {
 func lintScenarios(doc *Document, s Slice, r *Report) {
 	allowed := map[string]bool{}
 	switch s.Pattern {
-	case PatternStateChange, PatternAutomation:
+	case PatternStateChange:
 		allowed[KindStateChange], allowed[KindError] = true, true
+	case PatternAutomation:
+		allowed[KindStateChange], allowed[KindError], allowed[KindAutomation] = true, true, true
 	case PatternStateView:
 		allowed[KindStateView] = true
 	}
@@ -369,6 +380,21 @@ func lintScenarios(doc *Document, s Slice, r *Report) {
 			}
 			if _, err := sc.ErrorThen(); err != nil {
 				r.errorf("scenario %q: %v", sc.ID, err)
+			}
+		case KindAutomation:
+			if n := len(sc.Given); n == 0 || !slices.Contains(s.TriggerEventIDs, sc.Given[n-1].EventID) {
+				r.errorf("scenario %q: the last event an automation scenario gives must be one of its triggers (%s)",
+					sc.ID, strings.Join(s.TriggerEventIDs, ", "))
+			}
+			then, err := sc.CommandsThen()
+			if err != nil {
+				r.errorf("scenario %q: %v", sc.ID, err)
+				continue
+			}
+			for _, c := range then.Commands {
+				if c.CommandID != s.CommandID {
+					r.errorf("scenario %q expects command %q, but the automation sends %q", sc.ID, c.CommandID, s.CommandID)
+				}
 			}
 		case KindStateView:
 			q, err := sc.ReadModelQuery()

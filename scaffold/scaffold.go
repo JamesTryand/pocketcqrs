@@ -352,6 +352,27 @@ type Reactor struct {
 	// so a redelivery reaches the same stream, where the runtime's applied-
 	// command check skips the repeat.
 	IDField string `json:"idField"`
+	// ForEach (eventmodelschema 6.5.0) sends the command once per matching
+	// row, and IDField is then a field of the row.
+	ForEach *ForEach `json:"forEach,omitempty"`
+}
+
+// ForEach is which rows a reactor sends its command for. The reactor makes
+// the rows itself, from the events and by the rules of Rows, never reading
+// the read model, which lags.
+type ForEach struct {
+	Collection string       `json:"collection"`
+	Match      []FieldMatch `json:"match"`
+	// FromRow and FromEvent are the command's fields, by where each comes from.
+	FromRow   []string  `json:"fromRow"`
+	FromEvent []string  `json:"fromEvent"`
+	Rows      ReadModel `json:"rows"`
+}
+
+// FieldMatch is a row's field and the triggering event's field it must equal.
+type FieldMatch struct {
+	Row   string `json:"row"`
+	Event string `json:"event"`
 }
 
 // File is one generated source file.
@@ -1198,6 +1219,9 @@ func writeJSProjectionScopes(b *strings.Builder, rm ReadModel) {
 }
 
 func (d Domain) reactor(r Reactor) string {
+	if r.ForEach != nil {
+		return d.forEachReactor(r)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "//@trigger reactor %s\n", strings.Join(r.On, " "))
 	fmt.Fprintf(&b, "//@dispatches %s/%s\n", r.Aggregate, r.Command)
@@ -1223,6 +1247,55 @@ func (d Domain) reactor(r Reactor) string {
 	b.WriteString("    payload: Object.assign({}, event.data)\n")
 	b.WriteString("  }];\n")
 	b.WriteString("}\n")
+	return b.String()
+}
+
+// forEachReactor is a reactor with forEach: the read model's own project(),
+// which the runtime folds the rows with, and a reactTo that picks the rows
+// that match and sends the command for each.
+func (d Domain) forEachReactor(r Reactor) string {
+	f := r.ForEach
+	lit := func(v []string) string {
+		out, _ := json.Marshal(append([]string{}, v...))
+		return string(out)
+	}
+	match, _ := json.Marshal(f.Match)
+	var b strings.Builder
+	fmt.Fprintf(&b, "//@trigger reactor %s\n", strings.Join(r.On, " "))
+	fmt.Fprintf(&b, "//@rows %s %s on %s\n", f.Collection, f.Rows.Key, strings.Join(f.Rows.On, " "))
+	fmt.Fprintf(&b, "//@dispatches %s/%s\n", r.Aggregate, r.Command)
+	b.WriteString("//\n")
+	fmt.Fprintf(&b, "// %s — generated automation: one %s command for every matching row\n", r.Name, r.Command)
+	fmt.Fprintf(&b, "// of %s (the model's forEach, schema 6.5.0).\n", f.Collection)
+	b.WriteString("//\n")
+	b.WriteString("// The rows are made from the events before the triggering one, by project()\n")
+	fmt.Fprintf(&b, "// below: %s's own rules. The read model itself is never read; it lags.\n", f.Collection)
+	b.WriteString("// Each command can be refused on its own and the others still go. Delivery is\n")
+	b.WriteString("// at-least-once: a redelivery makes the same rows in the same order, and the\n")
+	b.WriteString("// runtime skips a reaction already applied.\n\n")
+
+	fmt.Fprintf(&b, "const match = %s;\n", match)
+	fmt.Fprintf(&b, "const fromRow = %s;\n", lit(f.FromRow))
+	fmt.Fprintf(&b, "const fromEvent = %s;\n\n", lit(f.FromEvent))
+	b.WriteString("function reactTo(event, rows) {\n")
+	b.WriteString("  const data = event.data || {};\n")
+	b.WriteString("  const unset = (v) => v === undefined || v === null;\n")
+	b.WriteString("  return rows.filter((row) => match.every((m) => !unset(data[m.event]) && row[m.row] === data[m.event])).map((row) => {\n")
+	b.WriteString("    const payload = {};\n")
+	b.WriteString("    for (const name of fromRow) { if (!unset(row[name])) { payload[name] = row[name]; } }\n")
+	b.WriteString("    for (const name of fromEvent) { if (!unset(data[name])) { payload[name] = data[name]; } }\n")
+	fmt.Fprintf(&b, "    return { aggregate: '%s', id: row[%q], command: '%s', payload: payload };\n", r.Aggregate, r.IDField, r.Command)
+	b.WriteString("  });\n")
+	b.WriteString("}\n\n")
+	// the projection's code without its directives and header, which are
+	// about the collection it would write
+	header := true
+	for line := range strings.Lines(d.projection(f.Rows)) {
+		header = header && (strings.HasPrefix(line, "//") || strings.TrimSpace(line) == "")
+		if !header {
+			b.WriteString(line)
+		}
+	}
 	return b.String()
 }
 

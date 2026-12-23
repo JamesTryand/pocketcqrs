@@ -482,6 +482,8 @@ func (v *verifier) run(s Slice, sc Scenario) ScenarioResult {
 		v.runCommandScenario(s, sc, &res)
 	case KindStateView:
 		v.runViewScenario(s, sc, &res)
+	case KindAutomation:
+		v.runAutomationScenario(s, sc, &res)
 	default:
 		res.Skipped = true
 		res.Detail = "unknown scenario kind"
@@ -521,7 +523,14 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 		// 5.0.0), so that is the stream the scenario runs on, and a command
 		// naming any other id is the model's mistake. Without this check
 		// every scenario passed with its command going to the wrong stream.
-		target, problem := automationTarget(s, sc, ref)
+		// With forEach (6.5.0) the row names it, which an automation scenario
+		// checks: here it is the command's own id.
+		target, problem := stringField(ref.Data, s.TargetIDField), ""
+		if s.ForEach == nil {
+			target, problem = automationTarget(s, sc, ref)
+		} else if target == "" {
+			problem = fmt.Sprintf("the command gives no %s: it names the stream it goes to", s.TargetIDField)
+		}
 		if problem != "" {
 			res.Detail = problem
 			return
@@ -672,6 +681,71 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 			"of the same name and from its outcome's set (a literal, or a copy of a state or command field, schema 6.4.0); " +
 			"anything else is a rule to write."
 	}
+}
+
+// runAutomationScenario checks what an automation sends (schema 6.5.0): the
+// reactor runs over the last given event, the ones before it being the
+// history its rows are made of, and every command it sends must be one the
+// scenario lists, and the other way round, in any order.
+func (v *verifier) runAutomationScenario(s Slice, sc Scenario, res *ScenarioResult) {
+	then, err := sc.CommandsThen()
+	if err != nil {
+		res.Detail = err.Error()
+		return
+	}
+	if v.goRun != nil {
+		res.Skipped = true
+		res.Detail = "what an automation sends is checked against the JS reactor only"
+		return
+	}
+	file, ok := v.sources[reactorName(s)+".js"]
+	if !ok {
+		res.Skipped = true
+		res.Detail = v.missing("reactor", reactorName(s))
+		return
+	}
+	spec, err := functions.LoadReactorSource(functions.NewGojaRuntime(nil), reactorName(s), file.Source)
+	if err != nil {
+		res.Detail = "the " + v.which() + " reactor did not load: " + err.Error()
+		return
+	}
+	idField := ""
+	if s.ForEach != nil {
+		idField = idAttributeField(v.doc.ReadModels[s.ForEach.ReadModelID])
+	}
+	run, err := functions.DryRunReactorOver(spec, v.buildFixture(sc.Given, idField, scenarioStream))
+	if err != nil {
+		res.Detail = err.Error()
+		return
+	}
+	left := append([]functions.DispatchPreview(nil), run.Dispatches...)
+	var unsent []string
+	for _, want := range then.Commands {
+		name := v.commandName(want.CommandID)
+		at := slices.IndexFunc(left, func(d functions.DispatchPreview) bool {
+			id := stringField(want.Data, s.TargetIDField)
+			return d.Command == name && d.Aggregate == v.aggregateOf[name] && (id == "" || id == d.ID) &&
+				(len(want.Data) == 0 || subsetDiff(want.Data, d.Payload) == "")
+		})
+		if at < 0 {
+			unsent = append(unsent, name+" "+string(want.Data))
+			continue
+		}
+		left = slices.Delete(left, at, at+1)
+	}
+	if len(unsent) == 0 && len(left) == 0 {
+		res.Passed = true
+		res.Detail = fmt.Sprintf("would send %d command(s)", len(then.Commands))
+		return
+	}
+	var problems []string
+	if len(unsent) > 0 {
+		problems = append(problems, "not sent: "+strings.Join(unsent, "; "))
+	}
+	for _, d := range left {
+		problems = append(problems, fmt.Sprintf("sent but not expected: %s to %q %s", d.Command, d.ID, d.Payload))
+	}
+	res.Detail = strings.Join(problems, "; ")
 }
 
 // authorize runs a command scenario's declared authorization before its

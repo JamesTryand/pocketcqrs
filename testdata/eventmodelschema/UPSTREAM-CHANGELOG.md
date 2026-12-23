@@ -3,7 +3,7 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
-## Unreleased — 6.5.0: questions, and notes that record a decision; coordinating document 0.5.0: notes
+## Unreleased — 6.5.0: questions, notes that record a decision, and a command for every matching row; coordinating document 0.5.0: notes
 
 Additive: every 6.4.x document is a 6.5.0 document, and every 0.4.0 coordinating document a 0.5.0 one.
 
@@ -13,6 +13,12 @@ Additive: every 6.4.x document is a 6.5.0 document, and every 0.4.0 coordinating
   refused. Answered, it names the events that took its place (`replacedBy`), and nothing may name it any more.
 - **A hotspot records a decision:** `decided` (the date) and `settles` (the kinds of finding it answers about its target).
 - **A hotspot may be pinned to more:** a field, a scenario, a refusal, an expected event, or a question.
+- **`forEach` on an automation:** the command is sent once for every row of a read model whose fields equal the trigger
+  event's (`match`, equality only). `targetIdField` then names a field of the row, and each command field comes from the row
+  or else the event. The rows are those standing just before the event, made from the read model's own events: the read
+  model itself is never read.
+- **A scenario of kind `automation`:** the events given, the last being the trigger, and every command sent (`then.commands`,
+  in any order; an empty list says none). Any automation may have one. Example: `schema/examples/for-each-row.json`.
 - `manifest.schema.json`, `split.js` and `join.js` carry `questions`.
 - **`architecture.schema.json` 0.5.0:** `hotspots`, each on a system, an edge or a flow. `architecture-check.js` refuses
   one pinned to something the document does not have.

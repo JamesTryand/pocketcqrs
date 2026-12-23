@@ -89,6 +89,21 @@ func (s Scenario) ResultThen() (ResultThen, error) {
 	return out, nil
 }
 
+// CommandsThen decodes an automation scenario's expectation.
+func (s Scenario) CommandsThen() (CommandsThen, error) {
+	var out CommandsThen
+	if len(s.Then) == 0 {
+		return out, fmt.Errorf("an automation scenario needs a `then` listing commands")
+	}
+	if err := json.Unmarshal(s.Then, &out); err != nil {
+		return out, fmt.Errorf("`then` is not a commands expectation: %w", err)
+	}
+	if out.Commands == nil {
+		return out, fmt.Errorf("`then` has no `commands`: list every command sent, or none (`[]`)")
+	}
+	return out, nil
+}
+
 // ---- the three namespaces ----
 //
 // There are three identifier spaces, and one of them is a PAIR:

@@ -339,6 +339,9 @@ func (d Domain) GenerateGo() ([]GoFile, error) {
 	}
 
 	for _, r := range d.Reactors {
+		if r.ForEach != nil {
+			return nil, fmt.Errorf("reactor %q: forEach (schema 6.5.0) is generated as JS only so far, not as Go", r.Name)
+		}
 		src, err := formatGo(d.reactorGo(pkg, r))
 		if err != nil {
 			return nil, err

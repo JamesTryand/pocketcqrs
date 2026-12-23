@@ -218,7 +218,7 @@ func TestReactorHasTheBinding(t *testing.T) {
 		Prog:       compile(t, `function reactTo(event) { return [{ saw: typeof $http }]; }`),
 		runtime:    rt,
 	}
-	got, err := rt.runReactor(spec, events.Event{Type: "Thing", Position: 1, Data: []byte(`{}`)})
+	got, err := rt.runReactor(spec, events.Event{Type: "Thing", Position: 1, Data: []byte(`{}`)}, nil)
 	if err != nil {
 		t.Fatalf("runReactor: %v", err)
 	}
@@ -431,7 +431,7 @@ func TestAReactorCannotReadTheReadSide(t *testing.T) {
 		Prog:       compile(t, `function reactTo(event) { return [{ saw: typeof pb }]; }`),
 		runtime:    rt,
 	}
-	got, err := rt.runReactor(spec, events.Event{Type: "Thing", Position: 1, Data: []byte(`{}`)})
+	got, err := rt.runReactor(spec, events.Event{Type: "Thing", Position: 1, Data: []byte(`{}`)}, nil)
 	if err != nil {
 		t.Fatalf("runReactor: %v", err)
 	}

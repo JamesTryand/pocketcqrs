@@ -602,7 +602,10 @@ type Slice struct {
 	// TargetIDField (schema 5.0.0, required with triggerEventIds) names the
 	// trigger events' field whose value is the id of the stream the command
 	// acts on; the command declares the same field as its idAttribute.
-	TargetIDField  string   `json:"targetIdField,omitempty"`
+	TargetIDField string `json:"targetIdField,omitempty"`
+	// ForEach (schema 6.5.0): the command is sent once per matching row, and
+	// TargetIDField names a field of the row.
+	ForEach        *ForEach `json:"forEach,omitempty"`
 	ResultEventIDs []string `json:"resultEventIds,omitempty"`
 	// Delay (schema 3.5.0; its length only from 6.0.0) and Effect (3.6.0): an
 	// automation whose source fires it after a delay, or calls out and sends
@@ -613,6 +616,14 @@ type Slice struct {
 	// stateChange + automation: the alternatives the command may produce
 	// (schema 3.3.0; when and set 3.12.0, repeated 3.13.0). See Outcome.
 	Outcomes []Outcome `json:"outcomes,omitempty"`
+}
+
+// ForEach is which rows an automation sends its command for: those of
+// ReadModelID whose fields equal the trigger event's (row field -> event
+// field, every pair), as they stood just before the trigger.
+type ForEach struct {
+	ReadModelID string            `json:"readModelId"`
+	Match       map[string]string `json:"match"`
 }
 
 // Ingress is a message entering from outside as a command (schema 3.4.0). From
@@ -715,6 +726,18 @@ type ReadModelQuery struct {
 // EventsThen is a stateChange scenario's `then`.
 type EventsThen struct {
 	Events []EventRef `json:"events"`
+}
+
+// CommandsThen is an automation scenario's `then` (schema 6.5.0): every
+// command sent, in any order; an empty list says none is.
+type CommandsThen struct {
+	Commands []SentCommand `json:"commands"`
+}
+
+// SentCommand is one command an automation sends.
+type SentCommand struct {
+	CommandID string          `json:"commandId"`
+	Data      json.RawMessage `json:"data,omitempty"`
 }
 
 // ErrorThen is an error scenario's `then`.
@@ -862,4 +885,7 @@ const (
 	KindStateChange = "stateChange"
 	KindStateView   = "stateView"
 	KindError       = "error"
+	// KindAutomation (schema 6.5.0): what an automation sends for the last
+	// event given, every command listed.
+	KindAutomation = "automation"
 )

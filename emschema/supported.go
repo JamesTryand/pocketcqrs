@@ -168,6 +168,8 @@ func (c *supportChecker) shapeHooks(t reflect.Type, obj map[string]any, at strin
 			when, then = reflect.TypeOf(CommandRef{}), reflect.TypeOf(EventsThen{})
 		case KindError:
 			when, then = reflect.TypeOf(CommandRef{}), reflect.TypeOf(ErrorThen{})
+		case KindAutomation:
+			then = reflect.TypeOf(CommandsThen{})
 		case KindStateView:
 			when, then = reflect.TypeOf(ReadModelQuery{}), reflect.TypeOf(ResultThen{})
 		default:
