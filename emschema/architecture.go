@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -84,8 +85,18 @@ type SystemEdges struct {
 	System       string
 	In           []edges.In
 	Out          []edges.Out
+	// From is each internal edge that starts in this system: which published
+	// event each needs (LinkSend).
+	From []EdgeFrom
 	// Examples names each example run, and whether it held.
 	Examples []EdgeExampleResult
+}
+
+// EdgeFrom is one internal edge out of a system: the public event it starts
+// from.
+type EdgeFrom struct {
+	ID, Event string
+	Version   int
 }
 
 // EdgeExampleResult is one example's outcome.
@@ -194,6 +205,7 @@ func EdgesFor(a *Architecture, system string, doc *Document, docPath string, opt
 			refuse(e.ID, "event %q is not public at version %d here", e.From.Event, e.From.Version)
 			continue
 		}
+		se.From = append(se.From, EdgeFrom{ID: e.ID, Event: e.From.Event, Version: e.From.Version})
 		k := key{e.From.Event, e.From.Version}
 		listed := ev.Public.Fields
 		if outs[k] == nil {
@@ -580,6 +592,11 @@ func EdgesForViews(views []*Architecture, systems []string, doc *Document, docPa
 			c := o
 			c.Fields = append([]string(nil), o.Fields...)
 			outs[k] = &c
+		}
+		for _, f := range se.From {
+			if !slices.Contains(joined.From, f) {
+				joined.From = append(joined.From, f)
+			}
 		}
 		joined.Examples = append(joined.Examples, se.Examples...)
 	}

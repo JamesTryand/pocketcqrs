@@ -10,6 +10,10 @@ All notable changes to PocketCQRS. Format loosely follows
 - **`schema verify --slice <id>` and `--scenario <id>`** run only the slice or scenario they name (its id or exact
   name), against generated or host code, JS or Go. Naming nothing the document has is an error, never a run of nothing.
   `emschema.SelectScenarios` does the same for a caller of `VerifyWith`.
+- **`schema link send` and `schema link receive`** test a link between two systems in code only: the messages the
+  sender's own code publishes, given to the receiver's own code, with no server or carrier. The file between them is
+  the shared `edgeMessage` JSON, which dotnetcqrs reads and writes too (docs/schema.md, "Test a link between two
+  systems"). `ScenarioResult` gains `Produced`, `SystemEdges` gains `From`.
 
 ## v0.42.0 — a failing reaction holds only its own stream, and streams keep event order
 

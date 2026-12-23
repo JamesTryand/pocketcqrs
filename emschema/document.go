@@ -661,6 +661,9 @@ type Scenario struct {
 	Given []EventRef      `json:"given"`
 	When  json.RawMessage `json:"when,omitempty"`
 	Then  json.RawMessage `json:"then,omitempty"`
+	// stream, when set, is the stream a command scenario runs on, whatever id
+	// its given events carry: a link's message names its own (LinkReceive).
+	stream string
 }
 
 // EventRef names an event and optionally carries example data.

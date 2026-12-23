@@ -789,8 +789,14 @@ pocketcqrs schema import <document.json|manifest-dir> [--out dir] [--docs dir]
 pocketcqrs schema verify <document.json|manifest-dir> [--functions dir]
     [--slice id] [--scenario id]
     [--lang js|go] [--pocketcqrs dir] [--aggregate <elementId>=<name>]...
+pocketcqrs schema link send <sender.json> --architecture <links.json> --out <messages.json>
+pocketcqrs schema link receive <receiver.json> --architecture <links.json> --in <messages.json>
+    [--edge id]... [--system id]... [--functions dir] [--lang js|go] [--pocketcqrs dir]
 pocketcqrs schema export <document.json>
 ```
+
+`link` tests the links between two systems in code only: see
+[the guide](../schema.md#test-a-link-between-two-systems).
 
 `verify` runs the document's scenarios and writes nothing; it exits non-zero
 when one fails (HAND doesn't count). `--slice` and `--scenario` run only the

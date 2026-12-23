@@ -47,6 +47,10 @@ type ScenarioResult struct {
 	Hand bool
 	// Detail says what happened: why it failed, or why it was skipped.
 	Detail string
+	// Produced is what an accepted command would append, as its stream would
+	// hold it (Sequence counts on from the given events); nil when the command
+	// was refused, not run, or its outcome is a hand hook's.
+	Produced []events.Event
 }
 
 // Verify runs a document's scenarios against the code the import generated.
@@ -524,6 +528,9 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 		}
 		stream = target
 	}
+	if sc.stream != "" {
+		stream = sc.stream
+	}
 	payload := json.RawMessage(`{}`)
 	if len(ref.Data) > 0 {
 		payload = ref.Data
@@ -603,6 +610,12 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 	if run.Rejected {
 		res.Detail = "the decider refused the command: " + run.Message
 		return
+	}
+	res.Produced = make([]events.Event, 0, len(run.Produced))
+	for i, p := range run.Produced {
+		seq := int64(len(own) + i + 1)
+		res.Produced = append(res.Produced, events.Event{Position: seq, ID: fmt.Sprintf("%s-%d", sc.ID, i+1),
+			Aggregate: aggregate, AggregateID: stream, Sequence: seq, Type: p.Type, Data: p.Data, Version: 1})
 	}
 	then, terr := sc.EventsThen()
 	if terr != nil {

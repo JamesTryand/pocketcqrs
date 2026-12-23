@@ -394,6 +394,35 @@ Event **types** are the assertion; example `data` is reported but does not
 fail a scenario, because the source schema is explicit that scenario data is
 not cross-checked against declared fields.
 
+### Test a link between two systems
+
+`schema link` tests an internal edge of a coordinating document in code only:
+no server, carrier or container. It runs one end at a time.
+
+```sh
+pocketcqrs schema link send sender.json --architecture links.architecture.json \
+    --out messages.json --edge member-becomes-borrower
+pocketcqrs schema link receive receiver.json --architecture links.architecture.json \
+    --in messages.json --edge member-becomes-borrower
+```
+
+`send` runs the sender's scenarios that record the edge's event and writes each
+event as the message it is really published as: only the published fields. An
+edge whose event no scenario records fails. `receive` translates each message
+into the edge's command, checks its values against the command's declared fields,
+and decides it. What the receiver already holds comes from its own scenarios:
+the command runs from the given events of each `stateChange` scenario of that
+command, on the stream the message names, and is accepted when one of them
+records the kinds of event its scenario says. Without `--edge`, every edge at
+that end is checked; `receive` skips an edge no message in the file is for.
+
+Both take `--functions` and `--lang` as `schema verify` does, to run a host's
+own code. The file is a JSON array of `edgeMessage`, the shape either runtime
+sends, so the other end may be a dotnetcqrs system (`dotnetcqrs-codegen link`).
+
+A coordinating document doesn't say which messages an installation routes where,
+so a receiver is given every message of the edge's event.
+
 ### Field types
 
 Ten schema types fold onto five `//@schema` types:

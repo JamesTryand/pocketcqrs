@@ -153,10 +153,13 @@ func Run(opts Options) {
 		}
 		return
 	}
-	if len(os.Args) > 2 && os.Args[1] == "schema" && (os.Args[2] == "import" || os.Args[2] == "verify") {
+	if len(os.Args) > 2 && os.Args[1] == "schema" && (os.Args[2] == "import" || os.Args[2] == "verify" || os.Args[2] == "link") {
 		ic := newSchemaImportCommand()
-		if os.Args[2] == "verify" {
+		switch os.Args[2] {
+		case "verify":
 			ic = newSchemaVerifyCommand()
+		case "link":
+			ic = newSchemaLinkCommand()
 		}
 		ic.SetArgs(os.Args[3:])
 		if err := ic.Execute(); err != nil {
