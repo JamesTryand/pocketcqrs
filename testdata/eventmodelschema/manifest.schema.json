@@ -42,7 +42,8 @@
         "ingresses": { "$ref": "#/$defs/filePath" },
         "outputs": { "$ref": "#/$defs/filePath" },
         "automations": { "$ref": "#/$defs/filePath" },
-        "hotspots": { "$ref": "#/$defs/filePath" }
+        "hotspots": { "$ref": "#/$defs/filePath" },
+        "questions": { "$ref": "#/$defs/filePath" }
       },
       "additionalProperties": false
     },

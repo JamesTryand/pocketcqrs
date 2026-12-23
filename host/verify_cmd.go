@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -27,7 +28,8 @@ func newSchemaVerifyCommand() *cobra.Command {
 			"nothing. With --functions, the scenarios run against that directory's own\n" +
 			"deciders, hand files and projections (a host's pb_functions) in place of the\n" +
 			"generated ones. --slice and --scenario run only what they name. Exits non-zero\n" +
-			"when a scenario fails, or when they name nothing the document has.",
+			"when a scenario fails, or when they name nothing the document has. --release\n" +
+			"also fails while a question in the document is open.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts, err := mapOptions(cmd)
@@ -48,6 +50,11 @@ func newSchemaVerifyCommand() *cobra.Command {
 			printReport(cmd, mapped.Report)
 			if mapErr != nil {
 				return mapErr
+			}
+			if release, _ := cmd.Flags().GetBool("release"); release {
+				if open := doc.OpenQuestions(); len(open) > 0 {
+					return fmt.Errorf("not ready for a release: %d question(s) still open: %s", len(open), strings.Join(open, ", "))
+				}
 			}
 			selected, err := emschema.SelectScenarios(doc, slice, scenario)
 			if err != nil {
@@ -77,6 +84,7 @@ func newSchemaVerifyCommand() *cobra.Command {
 	}
 	addMapFlags(v)
 	addVerifyFlags(v)
+	v.Flags().Bool("release", false, "the check a release makes: also fail while a question in the document is open")
 	v.Flags().String("slice", "", "run only this slice's scenarios (its id or exact name); empty: every slice")
 	v.Flags().String("scenario", "", "run only this scenario (its id or exact name); with --slice, only in that slice; empty: every scenario")
 	return v

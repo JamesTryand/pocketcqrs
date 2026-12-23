@@ -1212,7 +1212,7 @@ func (m *mapper) domainDoc(agg string, d scaffold.Domain) string {
 	}
 
 	if len(m.doc.Hotspots) > 0 {
-		b.WriteString("\n## Open questions\n\n")
+		b.WriteString("\n## Notes\n\n")
 		ids := make([]string, 0, len(m.doc.Hotspots))
 		for id := range m.doc.Hotspots {
 			ids = append(ids, id)
@@ -1224,7 +1224,26 @@ func (m *mapper) domainDoc(agg string, d scaffold.Domain) string {
 			if h.Resolved {
 				state = "resolved"
 			}
+			if h.Decided != "" {
+				state += ", " + h.Decided
+			}
 			fmt.Fprintf(&b, "- **%s** (%s) — %s\n", id, state, h.Note)
+		}
+	}
+	if len(m.doc.Questions) > 0 {
+		b.WriteString("\n## Questions\n\n")
+		ids := make([]string, 0, len(m.doc.Questions))
+		for id := range m.doc.Questions {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			q := m.doc.Questions[id]
+			state := "open"
+			if !q.Open() {
+				state = "answered by " + strings.Join(q.ReplacedBy, ", ")
+			}
+			fmt.Fprintf(&b, "- **%s** (%s) — %s\n", q.Name, state, q.Note)
 		}
 	}
 

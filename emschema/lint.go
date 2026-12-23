@@ -55,6 +55,10 @@ func (r *Report) lossyf(format string, args ...any) {
 func Lint(doc *Document) *Report {
 	r := &Report{}
 	checkGeneration(doc, r)
+	if doc.aside != nil {
+		r.Errors = append(r.Errors, doc.aside.errors...)
+		r.Warnings = append(r.Warnings, doc.aside.warnings...)
+	}
 
 	swimlanes := map[string]bool{}
 	for _, s := range doc.Swimlanes {
@@ -524,7 +528,7 @@ func noteLossy(doc *Document, r *Report) {
 		r.lossyf("%d actor lane(s) are design-time notation with no runtime concept here", len(doc.ActorLanes))
 	}
 	if len(doc.Hotspots) > 0 {
-		r.lossyf("%d hotspot(s) are open questions about the model; they are carried into the domain doc, not into code", len(doc.Hotspots))
+		r.lossyf("%d hotspot(s) are notes about the model; they are carried into the domain doc, not into code", len(doc.Hotspots))
 	}
 	if len(doc.Screens) > 0 {
 		r.lossyf("%d screen(s) have no runtime concept here; an export synthesizes them back", len(doc.Screens))

@@ -63,6 +63,7 @@ func Parse(name string, raw []byte) (*Document, error) {
 	if err := validateDocument(name, raw, nil); err != nil {
 		return nil, err
 	}
+	doc.setQuestionsAside()
 	return &doc, nil
 }
 
@@ -169,6 +170,8 @@ func LoadManifest(dir string) (*Document, error) {
 			err = load(rel, &doc.ActorLanes)
 		case "hotspots":
 			err = load(rel, &doc.Hotspots)
+		case "questions":
+			err = load(rel, &doc.Questions)
 		default:
 			// refused rather than ignored: a registry key this version does
 			// not know is a document that means more than we can import,
@@ -217,6 +220,7 @@ func LoadManifest(dir string) (*Document, error) {
 	if err := validateDocument(filepath.Base(dir), joinedRaw, locate); err != nil {
 		return nil, err
 	}
+	doc.setQuestionsAside()
 	return doc, nil
 }
 

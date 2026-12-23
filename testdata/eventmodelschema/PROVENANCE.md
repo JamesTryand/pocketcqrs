@@ -25,6 +25,9 @@ The schema is also embedded in the importer (`emschema/schema/eventmodeling.sche
   `examples/order-fulfillment.json`, `examples/order-fulfillment-split/registries/events.json`,
   `examples/state-ownership.json` and the changelog copy are `v6.4.1`'s (`721be44`). `emschema.SchemaVersion` says
   6.4.1, the copy's own default (TestSchemaVersionIsTheCopysDefault keeps them together).
+- **Since then** (2026-12-23): 6.5.0's working copy (eventmodelschema `d4e4954`, questions, and notes that record a
+  decision, copied before its release): both schema copies, the manifest schema, the changelog and the new example
+  `examples/notes-and-questions.json`.
 - **Before that**: `e53fa6a`, *"Schema 4.2.0: public events and commands; the
   coordinating document (architecture 0.1.0)"*, tag `v4.2.0` (tagged
   2026-11-18; on GitHub once the user pushes it). Copied 2026-11-17: the schema

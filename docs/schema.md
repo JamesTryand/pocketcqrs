@@ -29,7 +29,7 @@ wizard form cannot produce differently-shaped deciders.
 | `stateChange` slice | a command on its aggregate's decider |
 | `stateView` slice / `readModels` | a JS projection per read model |
 | `automation` slice | a JS reactor plus the command it dispatches, to the stream its `targetIdField` names |
-| `Command.reason`, `ReadModel.question`, descriptions, hotspots | `docs/domains/<aggregate>.md` |
+| `Command.reason`, `ReadModel.question`, descriptions, hotspots, `questions` | `docs/domains/<aggregate>.md` |
 
 **Nothing is written live.** `--out` receives the generated files; save them
 through the editor (or copy them into the functions directory) and reload.
@@ -58,6 +58,21 @@ Read it. A folded type, a defaulted key or a dropped protection that nobody is
 told about is the failure mode this whole layer exists to avoid. (A `pii` field
 is never dropped: the Go target encrypts it, and the JS target refuses the
 aggregate. See [Personal data](personal-data.md).)
+
+### A question holds a place in the flow
+
+A message not worked out yet is a `questions` entry (schema 6.5.0): a name, a free note, and the events it comes
+`after`. An automation's `triggerEventIds` and a read model's `builtFromEventIds` may name it as they would an event.
+Import leaves out each automation an open question starts (even one that other events start too), builds the read model
+without it, and names both in the report:
+
+```
+  ! question "payment-interface-attached" is open (Payment interface attached?): slice "put-shop-on-sale-slice" is left out; read model "shops" is built without it
+```
+
+When it is answered, `replacedBy` names the events that took its place, and naming the question anywhere is then an
+error. `schema verify --release` fails while one is open: that is where an unfinished flow is stopped, never in running
+code.
 
 ### What it can't apply is refused
 
@@ -560,7 +575,7 @@ Round-tripping is a **loss measurement**, not a fidelity promise.
 | field names and types | ⚠️ lossy both ways (ten types onto five) |
 | element ids and display names | ⚠️ mechanically derived |
 | swimlanes, screens, status | ❌ synthesized on the way out |
-| `reason`, `question`, chapters, actor lanes, hotspots | ❌ one-way into the domain doc |
+| `reason`, `question`, chapters, actor lanes, hotspots, `questions` | ❌ one-way into the domain doc |
 | scenarios | ❌ one-way into dry-run assertions |
 
 **`//@produces` is what makes a faithful export possible.** `//@commands`
@@ -592,7 +607,9 @@ lower-camel convention (`Order` → `order`).
 This project reads documents of its vendored schema copy's version
 (`emschema/schema/eventmodeling.schema.json`), and an export declares it: from
 v0.39.0 the mark (`emschema.SchemaVersion`) is read from the copy's own default,
-so the two cannot differ. 6.4.2 changes the coordinating document only (0.4.0,
+so the two cannot differ. 6.5.0 is additive: `questions` (above), and a hotspot may
+be pinned to a field, scenario, refusal, expected event or question and say what
+it `settles` and when it was `decided`. 6.4.2 changes the coordinating document only (0.4.0,
 above). 6.4.1 changes no shape: a scenario's field named `null` means unset (verify).
 6.4.0 is additive: an outcome's `set` may copy a field of the state or the
 command (Outcomes, above). 6.3.0 is additive: a read model's `public`

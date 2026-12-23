@@ -7,6 +7,11 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Added
 
+- **Questions and richer notes (schema 6.5.0).** A message not worked out yet may stand where an event would, in what
+  starts an automation and what a read model is built from. Import leaves out each step an open question starts, builds
+  the read model without it, and names both; everything else is generated and verified. An answered question that is still
+  waited for, or one naming an event that does not exist, is an error. Questions and notes go into the domain doc.
+- **`schema verify --release`** also fails while a question is open. Nothing in running code refuses for one.
 - **`schema verify --slice <id>` and `--scenario <id>`** run only the slice or scenario they name (its id or exact
   name), against generated or host code, JS or Go. Naming nothing the document has is an error, never a run of nothing.
   `emschema.SelectScenarios` does the same for a caller of `VerifyWith`.

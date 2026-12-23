@@ -70,7 +70,7 @@ Decisions taken on the document's behalf (10):
 Not carried across (5):
   – 1 chapter(s) are design-time grouping with no runtime concept here
   – 1 actor lane(s) are design-time notation with no runtime concept here
-  – 1 hotspot(s) are open questions about the model; they are carried into the domain doc, not into code
+  – 1 hotspot(s) are notes about the model; they are carried into the domain doc, not into code
   – 2 screen(s) have no runtime concept here; an export synthesizes them back
   – slice status is board state and is not preserved (done×2, inProgress×1, planned×1)
 

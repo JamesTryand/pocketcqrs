@@ -3,6 +3,54 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## Unreleased — 6.5.0: questions, and notes that record a decision; coordinating document 0.5.0: notes
+
+Additive: every 6.4.x document is a 6.5.0 document, and every 0.4.0 coordinating document a 0.5.0 one.
+
+- **`questions`** (a registry): a message not worked out yet, with a `name`, a free `note`, and the events it comes
+  `after`. An automation's `triggerEventIds` and a read model's `builtFromEventIds` may name it where they would name an
+  event. A generator leaves out each step an open question starts and names it; a release with an open question is
+  refused. Answered, it names the events that took its place (`replacedBy`), and nothing may name it any more.
+- **A hotspot records a decision:** `decided` (the date) and `settles` (the kinds of finding it answers about its target).
+- **A hotspot may be pinned to more:** a field, a scenario, a refusal, an expected event, or a question.
+- `manifest.schema.json`, `split.js` and `join.js` carry `questions`.
+- **`architecture.schema.json` 0.5.0:** `hotspots`, each on a system, an edge or a flow. `architecture-check.js` refuses
+  one pinned to something the document does not have.
+- Example: `schema/examples/notes-and-questions.json`.
+
+- `schema/README.md` gives the coordinating document's version as 0.4.0 (it said 0.3.0; 6.4.2 was tagged with it).
+  The root README's 4.2.0 history line says 0.1.0 again, as it was then (an earlier fix here wrongly changed it).
+
+## 6.4.2 — coordinating document 0.4.0: a link carries the sender's stream position; a target id may join several fields
+
+The EventModel schema is unchanged at 6.4.1; `architecture.schema.json` goes to 0.4.0. Additive: every 0.3.1 document
+is a 0.4.0 document, and an edge that uses neither addition translates exactly as before.
+
+- **`edgeMessage.sequence`:** the source event's position in its own stream (its aggregate instance's, 1 for the
+  first; never the store's). A receiver can then tell a sender's newer statement from an older or repeated one, which
+  a carrier's order cannot promise. A sender on an older runtime leaves it out; a receiver whose edge needs it keeps
+  such a message as a dead letter, never sending the command without it.
+- **`edge.derived`:** command fields (keys) that take a value the edge makes rather than a field of the event:
+  `"sequence"` (an integer field) or `"targetId"` (a string field: the target id, for a command that keeps the id
+  it is sent to). A field is mapped or derived, never both, and a derived field counts as mapped for the required
+  fields check.
+- **A target id of several fields is translated.** Each value is written as one field's is (a string as it is, a
+  number plainly), with `%` written `%25` and `:` written `%3A`, and the values are joined by `:` in the order
+  `targetId` lists them, so two different sets of values never make one id. A value missing or empty in any of them
+  leaves no target. One field is unchanged: its value, unescaped.
+- **`edgeExample.sequence`:** the position an example's source event has, given exactly when its edge derives one.
+- `architecture-check.js` checks all of it (`fields`, `examples`; two views of one link must derive the same
+  fields), and its test has two variants that must pass and ten breaks that must be refused.
+- **order-fulfillment's place-order scenario (both layouts) names no `orderId`.** Its command carries none and the
+  scenario gives no stream, so no generated code can write the one it named: a scenario says only what can be
+  generated (6.4.1). Found by dotnetcqrs 0.56.0's verify, which now compares a command scenario's event data with what
+  the generated code writes, as pocketcqrs v0.38.0's does (pocketcqrs cannot apply this example: it declares
+  partitioning).
+
+Why: a backend's statement of a plan's use is kept on a stream per plan, dimension and month, and newer statements
+replace older ones. The sender's model can make neither the ordering number nor the one id; a hand-written hook in each
+backend could, at the cost of more hand code (the hub's QUESTIONS GI1; the user chose the framework, 2026-12-22).
+
 ## 6.4.1 — a scenario says unset with null; three examples say only what can be generated
 
 No structural change: every 6.4.0 document is a 6.4.1 document.

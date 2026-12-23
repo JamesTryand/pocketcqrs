@@ -52,6 +52,7 @@ type Document struct {
 	Automations                map[string]Chapter   `json:"automations,omitempty"`
 	Slices                     []Slice              `json:"slices"`
 	Hotspots                   map[string]Hotspot   `json:"hotspots,omitempty"`
+	Questions                  map[string]Question  `json:"questions,omitempty"`
 	DataSubjects               *DataSubjects        `json:"dataSubjects,omitempty"`
 	// Expects (schema 6.2.0) is what this system relies on from others, by
 	// each one's document id. Read so a document stating it imports; it
@@ -59,6 +60,9 @@ type Document struct {
 	// and nothing here can append one. A coordinating document's checker
 	// holds it to the other system's document.
 	Expects map[string]Expectation `json:"expects,omitempty"`
+
+	// aside is what reading did about the document's questions.
+	aside *questionsAside
 }
 
 // Expectation (schema 6.2.0) is what one system relies on from another: the
@@ -730,13 +734,18 @@ type ResultThen struct {
 	Result json.RawMessage `json:"result"`
 }
 
-// Hotspot is an open question pinned to part of the model. Design-time
+// Hotspot is a note pinned to part of the model: something unsettled, or a
+// decision once resolved. Design-time
 // notation, known-lossy — but it is prose worth carrying into the domain
 // doc on import.
 type Hotspot struct {
 	Note     string          `json:"note"`
 	Target   json.RawMessage `json:"target"`
 	Resolved bool            `json:"resolved,omitempty"`
+	// Settles and Decided (schema 6.5.0): the kinds of finding a decision
+	// answers about its target, and when it was made.
+	Settles []string `json:"settles,omitempty"`
+	Decided string   `json:"decided,omitempty"`
 }
 
 // SchemaVersion is the generation this package targets, and what an export
