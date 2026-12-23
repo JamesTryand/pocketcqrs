@@ -479,6 +479,18 @@ func (m *mapper) checkForEach(s Slice, cmd Command) bool {
 			fail("over read model %q, whose %q is personal data: name a read model of ids only", rmID, f.Name)
 		}
 	}
+	used := map[string]bool{s.TargetIDField: true}
+	for k := range s.ForEach.Match {
+		used[k] = true
+	}
+	for _, f := range cmd.Fields {
+		used[f.Name] = true
+	}
+	for _, f := range rm.Fields {
+		if used[f.Name] && f.Derivation != nil && f.Derivation.Kind != scaffold.DerivationByEvent {
+			fail("uses %q of read model %q, which is worked out (%s) rather than copied from an event", f.Name, rmID, f.Derivation.Kind)
+		}
+	}
 	target := s.TargetIDField
 	rowTarget, found := docField(rm.Fields, target)
 	if !found {

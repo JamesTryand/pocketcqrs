@@ -28,7 +28,7 @@ wizard form cannot produce differently-shaped deciders.
 | --- | --- |
 | `stateChange` slice | a command on its aggregate's decider |
 | `stateView` slice / `readModels` | a JS projection per read model |
-| `automation` slice | a JS reactor plus the command it dispatches, to the stream its `targetIdField` names; with `forEach`, one command for every matching row (JS only so far) |
+| `automation` slice | a JS reactor plus the command it dispatches, to the stream its `targetIdField` names; with `forEach`, one command for every matching row |
 | `Command.reason`, `ReadModel.question`, descriptions, hotspots, `questions` | `docs/domains/<aggregate>.md` |
 
 **Nothing is written live.** `--out` receives the generated files; save them

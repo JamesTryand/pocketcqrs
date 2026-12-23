@@ -24,6 +24,15 @@ type Input struct {
 	Commands    []Command    `json:"commands"`
 	Views       []View       `json:"views"`
 	Collections []Collection `json:"collections"`
+	Reactions   []Reaction   `json:"reactions,omitempty"`
+}
+
+// Reaction is one automation scenario: a reactor over its events, the last
+// being the one it reacts to.
+type Reaction struct {
+	ID      string         `json:"id"`
+	Reactor string         `json:"reactor"`
+	Events  []events.Event `json:"events"`
 }
 
 // Command is one command scenario's decide: its stream's events folded,
@@ -69,6 +78,23 @@ type Field struct {
 type Output struct {
 	Commands []CommandResult `json:"commands"`
 	Views    []ViewResult    `json:"views"`
+	// Reactions are what each automation scenario's reactor would send.
+	Reactions []ReactionResult `json:"reactions,omitempty"`
+}
+
+// ReactionResult is every command a reactor would send.
+type ReactionResult struct {
+	ID    string `json:"id"`
+	Sent  []Sent `json:"sent,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// Sent is one command and the stream it goes to.
+type Sent struct {
+	Aggregate string          `json:"aggregate"`
+	ID        string          `json:"id"`
+	Command   string          `json:"command"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
 // CommandResult is what Decide produced (personal data revealed), or its

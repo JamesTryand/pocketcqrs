@@ -11,13 +11,15 @@ All notable changes to PocketCQRS. Format loosely follows
   starts an automation and what a read model is built from. Import leaves out each step an open question starts, builds
   the read model without it, and names both; everything else is generated and verified. An answered question that is still
   waited for, or one naming an event that does not exist, is an error. Questions and notes go into the domain doc.
-- **A command for every matching row (schema 6.5.0 `forEach`), JS only so far.** The generated reactor makes a read model's
+- **A command for every matching row (schema 6.5.0 `forEach`), JS and Go.** The generated reactor makes a read model's
   rows from the events before the triggering one and sends its command for each that matches. `//@rows <name> <key> on
   <EventTypes...>` gives a hand-written JS reactor the same: its own `project(event)` makes the rows, and it is called as
-  `reactTo(event, rows)`. Import refuses a read model with personal data, a hand projection or `rowsPerListItem`, and
-  `--lang go` refuses the automation. New: `events.Store.EventsBefore`, `decider.Registry.EventsBefore`.
+  `reactTo(event, rows)`. In Go it is `reactors.ForEach`, and
+  `reactors.RowReactor` for a hand-written one. Import refuses a read model with personal data, a hand projection or
+  `rowsPerListItem`, and a row field that is worked out rather than copied. New: `events.Store.EventsBefore`,
+  `decider.Registry.EventsBefore`.
 - **Scenarios of kind `automation`** list every command an automation sends, and `schema verify` runs the generated reactor
-  against them (JS; skipped with `--lang go`).
+  against them, JS or Go.
 - **An automation may send a command another slice defines** (one a person sends too), when it says nothing else about it: import
   used to refuse the command as declared twice.
 - **`schema verify --release`** also fails while a question is open. Nothing in running code refuses for one.

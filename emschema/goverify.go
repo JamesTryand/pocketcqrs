@@ -35,6 +35,8 @@ type goRun struct {
 	projections map[string]bool
 	commands    map[string]wire.CommandResult
 	answers     map[string]wire.ViewResult
+	reactors    map[string]bool
+	reactions   map[string]wire.ReactionResult
 	// failed is the harness not running at all (a build error, say): every
 	// scenario reports it.
 	failed string
@@ -96,49 +98,78 @@ func (g *goRun) project(id, collection string, fixture []events.Event) (map[stri
 	return out.Rows[collection], "", false
 }
 
+// react is what an automation scenario's Go reactor sends. The bool is "there
+// is no reactor of that name".
+func (g *goRun) react(id, reactor string, fixture []events.Event) ([]functions.DispatchPreview, string, bool) {
+	if !g.reactors[reactor] {
+		return nil, "", true
+	}
+	if g.collecting {
+		g.in.Reactions = append(g.in.Reactions, wire.Reaction{ID: id, Reactor: reactor, Events: fixture})
+		return nil, "", false
+	}
+	if g.failed != "" {
+		return nil, g.failed, false
+	}
+	out, ok := g.reactions[id]
+	switch {
+	case !ok:
+		return nil, "the Go harness gave no answer", false
+	case out.Error != "":
+		return nil, "the Go reactor failed: " + out.Error, false
+	}
+	sent := make([]functions.DispatchPreview, 0, len(out.Sent))
+	for _, s := range out.Sent {
+		sent = append(sent, functions.DispatchPreview{Aggregate: s.Aggregate, ID: s.ID, Command: s.Command, Payload: s.Payload})
+	}
+	return sent, "", false
+}
+
 // goModule writes the harness module under dir: the code under test, a
 // package per aggregate, and the generated test file naming its
 // constructors. It returns which aggregates and collections it carries.
-func goModule(dir string, mapped *Mapped, opts VerifyOptions) (packages, projections map[string]bool, err error) {
+// wanted names the reactors the document's automation scenarios run, and the
+// returned reactors are those of them the code has.
+func goModule(dir string, mapped *Mapped, opts VerifyOptions, wanted map[string]bool) (packages, projections, reactors map[string]bool, err error) {
 	require, err := pocketcqrsRequirement(opts.Pocketcqrs)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	mod := "module pcqharness\n\ngo 1.25.0\n\n" + require
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	packages, projections = map[string]bool{}, map[string]bool{}
-	var imports, registers, builds []string
+	packages, projections, reactors = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	var imports, registers, builds, reacts []string
 	for _, d := range mapped.Domains {
 		pkg := scaffold.GoPackageName(d.Aggregate)
 		dst := filepath.Join(dir, "gen", pkg)
 		if err := os.MkdirAll(dst, 0o755); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if opts.Host != "" {
 			if ok, err := copyHostPackage(filepath.Join(opts.Host, pkg), dst); err != nil || !ok {
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 				continue // the host has no package: its scenarios skip
 			}
 		} else {
 			files, err := d.GenerateGo()
 			if err != nil {
-				return nil, nil, fmt.Errorf("generating %s: %w", d.Aggregate, err)
+				return nil, nil, nil, fmt.Errorf("generating %s: %w", d.Aggregate, err)
 			}
 			for _, f := range files {
 				if strings.HasSuffix(f.Name, ".example") {
 					continue
 				}
 				if err := os.WriteFile(filepath.Join(dst, f.Name), []byte(f.Source), 0o644); err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 			}
 			if len(d.Hooks()) > 0 {
 				if err := os.WriteFile(filepath.Join(dst, d.Aggregate+"_hand.go"), []byte(d.GoHandStandIn(pkg)), 0o644); err != nil {
-					return nil, nil, err
+					return nil, nil, nil, err
 				}
 			}
 		}
@@ -149,6 +180,12 @@ func goModule(dir string, mapped *Mapped, opts VerifyOptions) (packages, project
 			registers = append(registers, fmt.Sprintf("\t\tdecider.RegisterProtected(r, %q, %s.%s(), %s.NewProtector(deps))", d.Aggregate, pkg, ctor, pkg))
 		} else {
 			registers = append(registers, fmt.Sprintf("\t\tdecider.Register(r, %q, %s.%s())", d.Aggregate, pkg, ctor))
+		}
+		for _, r := range d.Reactors {
+			if wanted[r.Name] {
+				reactors[r.Name] = true
+				reacts = append(reacts, fmt.Sprintf("\t\t%q: %s.%s(),", r.Name, pkg, scaffold.ExportName(r.Name)))
+			}
 		}
 		for _, rm := range d.ReadModels {
 			if rm.Hand && opts.Host == "" {
@@ -162,16 +199,18 @@ func goModule(dir string, mapped *Mapped, opts VerifyOptions) (packages, project
 	sort.Strings(imports)
 	src := "package harness\n\nimport (\n\t\"testing\"\n\n\t\"github.com/pocketbase/pocketbase/core\"\n\n" +
 		"\t\"github.com/jamestryand/pocketcqrs/decider\"\n\t\"github.com/jamestryand/pocketcqrs/pii\"\n" +
+		"\t\"github.com/jamestryand/pocketcqrs/reactors\"\n" +
 		"\t\"github.com/jamestryand/pocketcqrs/verifyharness\"\n\n" + strings.Join(imports, "\n") + "\n)\n\n" +
 		"var _ = pii.Deps{}\n\nfunc TestHarness(t *testing.T) {\n" +
 		"\tspec := verifyharness.Spec{\n\t\tRegister: func(r *decider.Registry, deps pii.Deps) {\n" +
 		strings.Join(registers, "\n") + "\n\t\t},\n\t\tProjections: map[string]func(app core.App) verifyharness.Projection{\n" +
-		strings.Join(builds, "\n") + "\n\t\t},\n\t}\n" +
+		strings.Join(builds, "\n") + "\n\t\t},\n\t\tReactors: map[string]reactors.Reactor{\n" +
+		strings.Join(reacts, "\n") + "\n\t\t},\n\t}\n" +
 		"\tif err := verifyharness.Main(spec); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
 	if err := os.MkdirAll(filepath.Join(dir, "harness"), 0o755); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return packages, projections, os.WriteFile(filepath.Join(dir, "harness", "harness_test.go"), []byte(src), 0o644)
+	return packages, projections, reactors, os.WriteFile(filepath.Join(dir, "harness", "harness_test.go"), []byte(src), 0o644)
 }
 
 // pocketcqrsRequirement is the harness module's requirement on pocketcqrs:
@@ -283,6 +322,10 @@ func (g *goRun) answer(dir string) {
 	}
 	for _, v := range answers.Views {
 		g.answers[v.ID] = v
+	}
+	g.reactions = map[string]wire.ReactionResult{}
+	for _, r := range answers.Reactions {
+		g.reactions[r.ID] = r
 	}
 }
 

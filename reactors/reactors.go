@@ -60,7 +60,11 @@ func (c *consumer) Name() string { return "reactor:" + c.reactor.Name() }
 
 // Apply implements consumers.Consumer.
 func (c *consumer) Apply(ctx context.Context, ev events.Event) error {
-	return Dispatch(ctx, c.registry, c.reactor.Name(), ev, c.reactor.React(ev), c.logger, c.warn)
+	reactions, err := react(ctx, c.reactor, ev, c.registry.EventsBefore)
+	if err != nil {
+		return err
+	}
+	return Dispatch(ctx, c.registry, c.reactor.Name(), ev, reactions, c.logger, c.warn)
 }
 
 // IsEffect implements consumers.Effect: a reactor dispatches commands, so

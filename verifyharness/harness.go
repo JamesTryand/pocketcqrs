@@ -28,6 +28,7 @@ import (
 	"github.com/jamestryand/pocketcqrs/events"
 	"github.com/jamestryand/pocketcqrs/kms"
 	"github.com/jamestryand/pocketcqrs/pii"
+	"github.com/jamestryand/pocketcqrs/reactors"
 	"github.com/jamestryand/pocketcqrs/verifyharness/wire"
 )
 
@@ -42,6 +43,8 @@ type Spec struct {
 	Register func(r *decider.Registry, deps pii.Deps)
 	// Projections builds each read model's projection, by collection.
 	Projections map[string]func(app core.App) Projection
+	// Reactors are the reactors automation scenarios run, by name.
+	Reactors map[string]reactors.Reactor
 }
 
 // Main reads wire.EnvIn, answers it and writes wire.EnvOut.
@@ -74,6 +77,9 @@ func answer(spec Spec, in wire.Input, keys kms.Client) wire.Output {
 	var out wire.Output
 	for _, c := range in.Commands {
 		out.Commands = append(out.Commands, decide(ctx, reg, keys, c))
+	}
+	for _, r := range in.Reactions {
+		out.Reactions = append(out.Reactions, reaction(spec, r))
 	}
 	for _, v := range in.Views {
 		out.Views = append(out.Views, project(ctx, spec, keys, in.Collections, v))
@@ -116,6 +122,24 @@ func decide(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.
 			return res
 		}
 		res.Produced = append(res.Produced, wire.Produced{Type: e.Type, Data: data})
+	}
+	return res
+}
+
+func reaction(spec Spec, r wire.Reaction) (res wire.ReactionResult) {
+	res.ID = r.ID
+	reactor, ok := spec.Reactors[r.Reactor]
+	if !ok {
+		res.Error = "no reactor " + r.Reactor
+		return res
+	}
+	sent, err := reactors.ReactLast(reactor, r.Events)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	for _, s := range sent {
+		res.Sent = append(res.Sent, wire.Sent{Aggregate: s.Aggregate, ID: s.ID, Command: s.Command.Name, Payload: s.Command.Payload})
 	}
 	return res
 }

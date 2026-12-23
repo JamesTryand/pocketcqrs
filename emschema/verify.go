@@ -153,12 +153,20 @@ func (v *verifier) verifyGo(mapped *Mapped, opts VerifyOptions) ([]ScenarioResul
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	packages, projections, err := goModule(dir, mapped, opts)
+	wanted := map[string]bool{}
+	for _, s := range v.doc.Slices {
+		for _, sc := range s.Scenarios {
+			if sc.Kind == KindAutomation {
+				wanted[reactorName(s)] = true
+			}
+		}
+	}
+	packages, projections, reactors, err := goModule(dir, mapped, opts, wanted)
 	if err != nil {
 		return nil, err
 	}
 	v.host = opts.Host
-	v.goRun = &goRun{collecting: true, views: map[string]*wire.View{}, packages: packages, projections: projections}
+	v.goRun = &goRun{collecting: true, views: map[string]*wire.View{}, packages: packages, projections: projections, reactors: reactors}
 	v.goRun.in.Collections = goCollections(mapped)
 	for _, s := range v.doc.Slices {
 		for _, sc := range s.Scenarios {
@@ -683,6 +691,28 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 	}
 }
 
+// react is what an automation's reactor sends for the last event of fixture:
+// the JS dry run, or the Go harness's answer. The bool is "there is no such
+// reactor".
+func (v *verifier) react(id, name string, fixture []events.Event) ([]functions.DispatchPreview, string, bool) {
+	if v.goRun != nil {
+		return v.goRun.react(id, name, fixture)
+	}
+	file, ok := v.sources[name+".js"]
+	if !ok {
+		return nil, "", true
+	}
+	spec, err := functions.LoadReactorSource(functions.NewGojaRuntime(nil), name, file.Source)
+	if err != nil {
+		return nil, "the " + v.which() + " reactor did not load: " + err.Error(), false
+	}
+	run, err := functions.DryRunReactorOver(spec, fixture)
+	if err != nil {
+		return nil, err.Error(), false
+	}
+	return run.Dispatches, "", false
+}
+
 // runAutomationScenario checks what an automation sends (schema 6.5.0): the
 // reactor runs over the last given event, the ones before it being the
 // history its rows are made of, and every command it sends must be one the
@@ -693,32 +723,23 @@ func (v *verifier) runAutomationScenario(s Slice, sc Scenario, res *ScenarioResu
 		res.Detail = err.Error()
 		return
 	}
-	if v.goRun != nil {
-		res.Skipped = true
-		res.Detail = "what an automation sends is checked against the JS reactor only"
-		return
-	}
-	file, ok := v.sources[reactorName(s)+".js"]
-	if !ok {
-		res.Skipped = true
-		res.Detail = v.missing("reactor", reactorName(s))
-		return
-	}
-	spec, err := functions.LoadReactorSource(functions.NewGojaRuntime(nil), reactorName(s), file.Source)
-	if err != nil {
-		res.Detail = "the " + v.which() + " reactor did not load: " + err.Error()
-		return
-	}
 	idField := ""
 	if s.ForEach != nil {
 		idField = idAttributeField(v.doc.ReadModels[s.ForEach.ReadModelID])
 	}
-	run, err := functions.DryRunReactorOver(spec, v.buildFixture(sc.Given, idField, scenarioStream))
-	if err != nil {
-		res.Detail = err.Error()
+	sent, problem, missing := v.react(sc.ID, reactorName(s), v.buildFixture(sc.Given, idField, scenarioStream))
+	switch {
+	case missing:
+		res.Skipped = true
+		res.Detail = v.missing("reactor", reactorName(s))
+		return
+	case problem != "":
+		res.Detail = problem
+		return
+	case v.collecting():
 		return
 	}
-	left := append([]functions.DispatchPreview(nil), run.Dispatches...)
+	left := slices.Clone(sent)
 	var unsent []string
 	for _, want := range then.Commands {
 		name := v.commandName(want.CommandID)

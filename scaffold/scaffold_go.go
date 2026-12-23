@@ -3,6 +3,7 @@ package scaffold
 import (
 	"fmt"
 	"go/format"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -339,9 +340,6 @@ func (d Domain) GenerateGo() ([]GoFile, error) {
 	}
 
 	for _, r := range d.Reactors {
-		if r.ForEach != nil {
-			return nil, fmt.Errorf("reactor %q: forEach (schema 6.5.0) is generated as JS only so far, not as Go", r.Name)
-		}
 		src, err := formatGo(d.reactorGo(pkg, r))
 		if err != nil {
 			return nil, err
@@ -1510,7 +1508,108 @@ func subtractStrings(from []string, derived map[string][]derivedAction) []string
 	return out
 }
 
+// forEachReactorGo is forEachReactor as Go: the rows' rules as data, which
+// package reactors makes the rows by.
+func (d Domain) forEachReactorGo(pkg string, r Reactor) string {
+	f, ctor := r.ForEach, ExportName(r.Name)
+	typeName, spec := lowerFirst(ctor)+"Reactor", lowerFirst(ctor)+"Rows"
+	// as projectionBody has it: an event a count or a sum is made from copies
+	// no fields, unless a toggle also reads it
+	derived, _ := collectDerivedActions(f.Rows.Fields, f.Rows.Key)
+	seeds := toggleEvents(derived)
+	var copies []string
+	for _, e := range f.Rows.On {
+		if (derived[e] == nil || seeds[e]) && !slices.Contains(f.Rows.RemovedBy, e) {
+			copies = append(copies, e)
+		}
+	}
+	used := map[string]bool{r.IDField: true}
+	for _, m := range f.Match {
+		used[m.Row] = true
+	}
+	for _, n := range f.FromRow {
+		used[n] = true
+	}
+	var fields []string
+	for _, c := range plainColumnNames(f.Rows.Fields, f.Rows.Key) {
+		if used[c] {
+			fields = append(fields, c)
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "package %s\n\n", pkg)
+	b.WriteString("import (\n")
+	b.WriteString("\t\"github.com/jamestryand/pocketcqrs/events\"\n")
+	b.WriteString("\t\"github.com/jamestryand/pocketcqrs/reactors\"\n")
+	b.WriteString(")\n\n")
+	fmt.Fprintf(&b, "// %s dispatches one %s/%s for every matching row of %s — generated\n", ctor, r.Aggregate, r.Command, f.Collection)
+	b.WriteString("// automation (the model's forEach, schema 6.5.0). The rows are made from the\n")
+	b.WriteString("// events before the triggering one; the read model itself is never read. Each\n")
+	b.WriteString("// command can be refused on its own and the others still go.\n")
+	fmt.Fprintf(&b, "func %s() reactors.Reactor { return %s{} }\n\n", ctor, typeName)
+	fmt.Fprintf(&b, "var %s = reactors.ForEach{\n", spec)
+	fmt.Fprintf(&b, "\tKey: %q,\n", f.Rows.Key)
+	if f.Rows.RowKeyField != "" {
+		fmt.Fprintf(&b, "\tRowKeyField: %q,\n", f.Rows.RowKeyField)
+	}
+	list := func(name string, v []string) {
+		if len(v) > 0 {
+			fmt.Fprintf(&b, "\t%s: []string{%s},\n", name, quotedList(v))
+		}
+	}
+	list("Events", f.Rows.On)
+	list("Copies", copies)
+	list("Removes", f.Rows.RemovedBy)
+	if values := byEventValues(f.Rows); len(values) > 0 {
+		b.WriteString("\tSets: map[string]map[string]any{\n")
+		for _, e := range f.Rows.On {
+			if values[e] == nil {
+				continue
+			}
+			names := make([]string, 0, len(values[e]))
+			for n := range values[e] {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			fmt.Fprintf(&b, "\t\t%q: {", e)
+			for i, n := range names {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				fmt.Fprintf(&b, "%q: %#v", n, values[e][n])
+			}
+			b.WriteString("},\n")
+		}
+		b.WriteString("\t},\n")
+	}
+	list("Fields", fields)
+	b.WriteString("\tMatch: [][2]string{")
+	for i, m := range f.Match {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "{%q, %q}", m.Row, m.Event)
+	}
+	b.WriteString("},\n")
+	fmt.Fprintf(&b, "\tAggregate: %q,\n\tID: %q,\n\tCommand: %q,\n", r.Aggregate, r.IDField, r.Command)
+	list("FromRow", f.FromRow)
+	list("FromEvent", f.FromEvent)
+	b.WriteString("}\n\n")
+	fmt.Fprintf(&b, "type %s struct{}\n\n", typeName)
+	fmt.Fprintf(&b, "func (%s) Name() string { return %q }\n\n", typeName, r.Name)
+	b.WriteString("// React sends nothing: the runtime calls ReactOver, with the rows' events.\n")
+	fmt.Fprintf(&b, "func (%s) React(events.Event) []reactors.Reaction { return nil }\n\n", typeName)
+	fmt.Fprintf(&b, "func (%s) Triggers(ev events.Event) bool {\n\tswitch ev.Type {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n\n", typeName, quotedList(r.On))
+	fmt.Fprintf(&b, "func (%s) RowEvents() []string { return %s.Events }\n\n", typeName, spec)
+	fmt.Fprintf(&b, "func (%s) ReactOver(ev events.Event, history []events.Event) ([]reactors.Reaction, error) {\n\treturn %s.Reactions(ev, history)\n}\n\n", typeName, spec)
+	fmt.Fprintf(&b, "var _ reactors.RowReactor = %s{}\n", typeName)
+	return b.String()
+}
+
 func (d Domain) reactorGo(pkg string, r Reactor) string {
+	if r.ForEach != nil {
+		return d.forEachReactorGo(pkg, r)
+	}
 	typeName := lowerFirst(ExportName(r.Name)) + "Reactor"
 	ctor := ExportName(r.Name)
 
