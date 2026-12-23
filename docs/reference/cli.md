@@ -787,12 +787,15 @@ checkout through a `replace`, for trying an unreleased version only. Like
 pocketcqrs schema import <document.json|manifest-dir> [--out dir] [--docs dir]
     [--aggregate <elementId>=<name>]... [--lang js|go] [--force]
 pocketcqrs schema verify <document.json|manifest-dir> [--functions dir]
+    [--slice id] [--scenario id]
     [--lang js|go] [--pocketcqrs dir] [--aggregate <elementId>=<name>]...
 pocketcqrs schema export <document.json>
 ```
 
 `verify` runs the document's scenarios and writes nothing; it exits non-zero
-when one fails (HAND doesn't count). `--lang go` runs them against Go code,
+when one fails (HAND doesn't count). `--slice` and `--scenario` run only the
+slice or scenario they name (its id or exact name); naming nothing the
+document has is an error. `--lang go` runs them against Go code,
 compiled with a harness in a scratch module (`--pocketcqrs` names the
 checkout it builds against when the binary isn't a released version).
 `--functions` runs them against a host's own functions directory (with

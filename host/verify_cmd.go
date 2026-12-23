@@ -26,7 +26,8 @@ func newSchemaVerifyCommand() *cobra.Command {
 		Long: "Maps the document as `schema import` does and runs every scenario, writing\n" +
 			"nothing. With --functions, the scenarios run against that directory's own\n" +
 			"deciders, hand files and projections (a host's pb_functions) in place of the\n" +
-			"generated ones. Exits non-zero when a scenario fails.",
+			"generated ones. --slice and --scenario run only what they name. Exits non-zero\n" +
+			"when a scenario fails, or when they name nothing the document has.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts, err := mapOptions(cmd)
@@ -36,6 +37,8 @@ func newSchemaVerifyCommand() *cobra.Command {
 			host, _ := cmd.Flags().GetString("functions")
 			lang, _ := cmd.Flags().GetString("lang")
 			checkout, _ := cmd.Flags().GetString("pocketcqrs")
+			slice, _ := cmd.Flags().GetString("slice")
+			scenario, _ := cmd.Flags().GetString("scenario")
 			if lang != "js" && lang != "go" {
 				return fmt.Errorf("--lang wants \"js\" or \"go\", got %q", lang)
 			}
@@ -48,12 +51,16 @@ func newSchemaVerifyCommand() *cobra.Command {
 			if mapErr != nil {
 				return mapErr
 			}
+			selected, err := emschema.SelectScenarios(doc, slice, scenario)
+			if err != nil {
+				return err
+			}
 			scratch, err := os.MkdirTemp("", "pcqrs-scenarios-")
 			if err != nil {
 				return err
 			}
 			defer os.RemoveAll(scratch)
-			results, err := emschema.VerifyWith(doc, mapped, scratch, emschema.VerifyOptions{Host: host, Lang: lang, Pocketcqrs: checkout})
+			results, err := emschema.VerifyWith(selected, mapped, scratch, emschema.VerifyOptions{Host: host, Lang: lang, Pocketcqrs: checkout})
 			if err != nil {
 				return err
 			}
@@ -73,6 +80,8 @@ func newSchemaVerifyCommand() *cobra.Command {
 	addMapFlags(v)
 	v.Flags().String("functions", "",
 		"a functions directory (a host's pb_functions; with --lang go, a directory of its Go packages) whose own files the scenarios run against, by name; empty: the generated code")
+	v.Flags().String("slice", "", "run only this slice's scenarios (its id or exact name); empty: every slice")
+	v.Flags().String("scenario", "", "run only this scenario (its id or exact name); with --slice, only in that slice; empty: every scenario")
 	v.Flags().String("lang", "js",
 		"\"js\": the JS dry run; \"go\": the Go code, compiled with a harness in a scratch module and run against PocketBase")
 	v.Flags().String("pocketcqrs", "",

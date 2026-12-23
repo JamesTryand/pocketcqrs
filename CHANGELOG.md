@@ -3,6 +3,14 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased
+
+### Added
+
+- **`schema verify --slice <id>` and `--scenario <id>`** run only the slice or scenario they name (its id or exact
+  name), against generated or host code, JS or Go. Naming nothing the document has is an error, never a run of nothing.
+  `emschema.SelectScenarios` does the same for a caller of `VerifyWith`.
+
 ## v0.42.0 — a failing reaction holds only its own stream, and streams keep event order
 
 ### Changed

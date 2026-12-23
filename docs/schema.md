@@ -361,6 +361,11 @@ check off.
 written, and exits non-zero when one fails, so a build can run it. HAND is not
 a failure.
 
+After a small change, run only what it affects: `--slice <id>` runs one
+slice's scenarios, `--scenario <id>` one scenario (either takes the exact name
+too), and both work with `--functions` and `--lang go`. A name the document
+doesn't have is an error, never a run of nothing.
+
 With `--functions <dir>` (a host's `pb_functions`), the scenarios run against
 that directory's own files in place of the generated ones, matched by name:
 its deciders, its hand files (`<aggregate>.hand.js`, so a hook really decides

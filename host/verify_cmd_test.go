@@ -70,3 +70,44 @@ func TestSchemaVerifyHost(t *testing.T) {
 		t.Errorf("a wrong hook: err=%v\n%s", err, out)
 	}
 }
+
+// --slice and --scenario run only what they name, by id or exact name.
+func TestSchemaVerifyRunsOnlyWhatIsNamed(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		args       []string
+	}{
+		{"a scenario by id", "1 passed, 0 failed, 0 skipped, 0 hand", []string{"--scenario", "long-hire-is-flagged"}},
+		{"a scenario by name", "1 passed, 0 failed, 0 skipped, 0 hand", []string{"--scenario", "More than 14 days is booked and flagged"}},
+		{"a slice", "3 passed, 0 failed, 0 skipped, 0 hand", []string{"--slice", "make-booking-slice"}},
+		{"a scenario of a slice", "0 passed, 0 failed, 0 skipped, 1 hand", []string{"--slice", "request-refund-slice", "--scenario", "refund-over-threshold"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := runVerify(t, append([]string{conditionalOutcomes}, c.args...)...)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if !strings.Contains(out, c.want) {
+				t.Errorf("want %q:\n%s", c.want, out)
+			}
+		})
+	}
+}
+
+// Naming nothing the document has fails, and says so: it never passes as a
+// document with no scenarios.
+func TestSchemaVerifyRefusesAnUnknownName(t *testing.T) {
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"no slice \"nope\"", []string{"--slice", "nope"}},
+		{"no scenario \"nope\"", []string{"--scenario", "nope"}},
+		{"it has: refund-over-threshold", []string{"--slice", "request-refund-slice", "--scenario", "make-a-booking"}},
+	} {
+		out, err := runVerify(t, append([]string{conditionalOutcomes}, c.args...)...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: err=%v, want %q\n%s", c.args, err, c.want, out)
+		}
+	}
+}
