@@ -52,6 +52,13 @@ func TestAnOpenQuestionLeavesOutWhatWaitsForIt(t *testing.T) {
 	if strings.Contains(report, "shop-name-changed") {
 		t.Errorf("an answered question holds nothing back:\n%s", report)
 	}
+	shopDoc := mapped.DomainDocs["shop"]
+	for _, want := range []string{"**Payment interface attached?** (open)", "**Can a shop change its name?** (answered by shop-renamed)",
+		"**no-scenario-yet** (resolved, 2026-12-23)"} {
+		if !strings.Contains(shopDoc, want) {
+			t.Errorf("the domain doc does not say %q:\n%s", want, shopDoc)
+		}
+	}
 	dir := t.TempDir()
 	results, err := Verify(doc, mapped, dir)
 	if err != nil {
