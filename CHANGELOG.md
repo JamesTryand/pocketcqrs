@@ -18,6 +18,9 @@ All notable changes to PocketCQRS. Format loosely follows
   `reactors.RowReactor` for a hand-written one. Import refuses a read model with personal data, a hand projection or
   `rowsPerListItem`, and a row field that is worked out rather than copied. New: `events.Store.EventsBefore`,
   `decider.Registry.EventsBefore`.
+- **A text that must be usable in a web address (schema 6.5.0 `is: webName`, `is: notWebName`), JS and Go,** in a
+  refusal or an outcome's condition: 1 to 63 characters, `a`-`z`, `0`-`9` and `-`, no `-` first or last. An unset value is
+  neither. Import refuses it on a field that is not a text, and on personal data.
 - **Scenarios of kind `automation`** list every command an automation sends, and `schema verify` runs the generated reactor
   against them, JS or Go.
 - **An automation may send a command another slice defines** (one a person sends too), when it says nothing else about it: import

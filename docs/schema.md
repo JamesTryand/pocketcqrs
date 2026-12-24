@@ -176,11 +176,12 @@ generated into its decider, in order, after the existence checks: the first
 rule whose conditions all hold refuses with its message, which an `error`
 scenario names. A condition reads a field of the aggregate's own state or of
 the command, and compares it with a literal or another field. Unset (missing or
-null) is its own value: `is: set`/`notSet` test it, `equals` treats two unset
+null) is its own value: `is: set`/`notSet` test it, `is: webName`/`notWebName` (6.5.0) ask whether a text can be one part
+of a web address (1 to 63 characters, `a`-`z`, `0`-`9` and `-`, no `-` first or last; an unset value is neither), `equals` treats two unset
 values as equal, and a numeric comparison with an unset value never holds. Both
 targets share these semantics; the Go decider keeps the folded event values in
 `State.Known` for them, since a typed zero can't say "unset". A rule naming a
-field that isn't there, comparing personal data, comparing a non-number
+field that isn't there, comparing personal data, asking whether something other than a text is a web name, comparing a non-number
 numerically or asking a non-list whether it `contains` something is refused at
 import.
 

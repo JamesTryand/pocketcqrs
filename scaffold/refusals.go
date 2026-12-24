@@ -17,8 +17,8 @@ type Refusal struct {
 
 // RefusalCondition reads one field, of the aggregate's own state (folded
 // from its own events) or of the command, and applies one operator: set,
-// notSet, equals, notEquals, contains, lessThan, atMost, greaterThan or
-// atLeast.
+// notSet, webName, notWebName, equals, notEquals, contains, lessThan, atMost,
+// greaterThan or atLeast.
 type RefusalCondition struct {
 	Side    string          `json:"side"` // "state" | "command"
 	Field   string          `json:"field"`
@@ -125,6 +125,9 @@ func (d Domain) checkRefusals(add func(string, ...any)) {
 				if numericOps[cond.Op] && f.Type != "number" {
 					add("command %q: refusal %q: %s compares numbers, but %q is %s", c.Name, r.Message, cond.Op, cond.Field, f.Type)
 				}
+				if (cond.Op == "webName" || cond.Op == "notWebName") && f.Type != "text" {
+					add("command %q: refusal %q: %s reads a text, but %q is %s", c.Name, r.Message, cond.Op, cond.Field, f.Type)
+				}
 				if cond.Op == "contains" && f.Type != "json" {
 					add("command %q: refusal %q: contains needs a list, but %q is %s", c.Name, r.Message, cond.Field, f.Type)
 				}
@@ -186,6 +189,12 @@ const jsRefusalHelpers = `// refuseWhen (schema 3.10.0/3.11.0): a missing or nul
 function refusalSet(v) { return v !== undefined && v !== null; }
 function refusalEquals(a, b) { return refusalSet(a) ? a === b : !refusalSet(b); }
 function refusalCompare(a, b) { return (typeof a === 'number' && typeof b === 'number') ? a - b : NaN; }
+// webName (schema 6.5.0): 1 to 63 characters, only a-z, 0-9 and -, no - first or last
+function refusalWebName(v) {
+  if (typeof v !== 'string' || v.length < 1 || v.length > 63 || v[0] === '-' || v[v.length - 1] === '-') { return false; }
+  for (var i = 0; i < v.length; i++) { var c = v[i]; if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '-')) { return false; } }
+  return true;
+}
 function refusalContains(list, item) { return Array.isArray(list) && list.some(function (e) { return refusalEquals(e, item); }); }
 
 `
@@ -216,6 +225,10 @@ func jsRefusalCondition(c RefusalCondition) string {
 		return "refusalSet(" + v + ")"
 	case "notSet":
 		return "!refusalSet(" + v + ")"
+	case "webName":
+		return "refusalWebName(" + v + ")"
+	case "notWebName":
+		return "(refusalSet(" + v + ") && !refusalWebName(" + v + "))"
 	case "equals":
 		return "refusalEquals(" + v + ", " + o + ")"
 	case "notEquals":
@@ -325,6 +338,20 @@ func refusalCompare(a, b any, holds func(int) bool) bool {
 	return holds(0)
 }
 
+// webName (schema 6.5.0): 1 to 63 characters, only a-z, 0-9 and -, no - first or last
+func refusalWebName(v any) bool {
+	s, ok := v.(string)
+	if !ok || len(s) < 1 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func refusalContains(list, item any) bool {
 	items, ok := list.([]any)
 	if !ok {
@@ -376,6 +403,10 @@ func goRefusalCondition(c RefusalCondition) string {
 		return "refusalSet(" + v + ")"
 	case "notSet":
 		return "!refusalSet(" + v + ")"
+	case "webName":
+		return "refusalWebName(" + v + ")"
+	case "notWebName":
+		return "(refusalSet(" + v + ") && !refusalWebName(" + v + "))"
 	case "equals":
 		return "refusalEquals(" + v + ", " + o + ")"
 	case "notEquals":

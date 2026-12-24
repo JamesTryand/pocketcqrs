@@ -951,8 +951,8 @@ func mapRefusalCondition(c RefusalCondition) (scaffold.RefusalCondition, error) 
 		{"atMost", c.AtMost}, {"greaterThan", c.GreaterThan}, {"atLeast", c.AtLeast}}
 	found := 0
 	if c.Is != "" {
-		if c.Is != "set" && c.Is != "notSet" {
-			return out, fmt.Errorf("is must be set or notSet, got %q", c.Is)
+		if c.Is != "set" && c.Is != "notSet" && c.Is != "webName" && c.Is != "notWebName" {
+			return out, fmt.Errorf("is must be set, notSet, webName or notWebName, got %q", c.Is)
 		}
 		out.Op, found = c.Is, 1
 	}

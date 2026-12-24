@@ -28,7 +28,8 @@ The schema is also embedded in the importer (`emschema/schema/eventmodeling.sche
 - **Since then** (2026-12-23): 6.5.0's working copy (eventmodelschema `71591ae`, questions, and notes that record a
   decision, copied before its release): both schema copies, the manifest schema, the changelog and the new example
   `examples/notes-and-questions.json`. The same day, 6.5.0's `forEach` and `automation` scenarios: both schema
-  copies, the changelog and `examples/for-each-row.json`.
+  copies, the changelog and `examples/for-each-row.json`. On 2026-12-24, `is: webName`: both schema copies, the changelog
+  and `examples/web-name.json`.
 - **Before that**: `e53fa6a`, *"Schema 4.2.0: public events and commands; the
   coordinating document (architecture 0.1.0)"*, tag `v4.2.0` (tagged
   2026-11-18; on GitHub once the user pushes it). Copied 2026-11-17: the schema
