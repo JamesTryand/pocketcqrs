@@ -209,7 +209,9 @@ names them (`//@hand`, `//@hooks`, see the directives reference) and loads them
 from `<aggregate>.hand.js`; the Go decider calls functions you write in
 `<aggregate>_hand.go` (missing ones are a build error). The import writes
 `.example` skeletons for both. A repeated event's hook returns one data object
-per item, in order (none is fine).
+per item, in order (none is fine). A hook may also refuse the command, with a
+message its sender is told: a JS hook throws, a Go hook calls
+`decider.RefuseFromHook(err)`.
 
 Verify can't run a hook you haven't written: a scenario that reaches one is
 reported **HAND** (✋) when its expected events fit one of the declared

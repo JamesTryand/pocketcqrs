@@ -464,7 +464,12 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 	b.WriteString("\treturn &decider.Decider[State]{\n")
 	b.WriteString("\t\tInitialState: func() State { return State{} },\n")
 	fmt.Fprintf(&b, "\t\tCommands:     []string{%s},\n", quotedList(commandNames(d.Commands)))
-	b.WriteString("\t\tDecide: func(cmd decider.Command, s State) ([]events.NewEvent, error) {\n")
+	if len(d.Hooks()) > 0 {
+		b.WriteString("\t\tDecide: func(cmd decider.Command, s State) (_ []events.NewEvent, refused error) {\n")
+		b.WriteString("\t\t\tdefer decider.CatchHookRefusal(&refused) // a hook refuses with decider.RefuseFromHook\n")
+	} else {
+		b.WriteString("\t\tDecide: func(cmd decider.Command, s State) ([]events.NewEvent, error) {\n")
+	}
 	b.WriteString("\t\t\tswitch cmd.Name {\n")
 	for _, c := range d.Commands {
 		fmt.Fprintf(&b, "\t\t\tcase %q:\n", c.Name)

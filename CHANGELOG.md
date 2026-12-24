@@ -25,6 +25,9 @@ All notable changes to PocketCQRS. Format loosely follows
   against them, JS or Go.
 - **An automation may send a command another slice defines** (one a person sends too), when it says nothing else about it: import
   used to refuse the command as declared twice.
+- **A hand-written Go hook can refuse its command** (`when: "hand"`, `repeated`): `decider.RefuseFromHook(err)`, as a JS
+  hook does by throwing. The sender is told `err`'s message and nothing is recorded; any other panic in a hook still
+  goes on. Hooks written before need no change; generate the decider again to use it.
 - **`schema verify --release`** also fails while a question is open. Nothing in running code refuses for one.
 - **`schema verify --slice <id>` and `--scenario <id>`** run only the slice or scenario they name (its id or exact
   name), against generated or host code, JS or Go. Naming nothing the document has is an error, never a run of nothing.

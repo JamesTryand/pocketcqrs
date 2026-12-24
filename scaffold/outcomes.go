@@ -465,7 +465,7 @@ func (d Domain) goHandExample(pkg string) string {
 	fmt.Fprintf(&b, "package %s\n\n", pkg)
 	b.WriteString("import \"github.com/jamestryand/pocketcqrs/decider\"\n\n")
 	fmt.Fprintf(&b, "// The hand-written hooks %s.go calls: copy this to %s_hand.go and write each.\n", d.Aggregate, d.Aggregate)
-	b.WriteString("// Like Decide, they read only the folded state and the command: no clock, I/O\n// or read models.\n\n")
+	b.WriteString("// Like Decide, they read only the folded state and the command: no clock, I/O\n// or read models. decider.RefuseFromHook(err) refuses the command, telling its\n// sender err's message.\n\n")
 	for _, c := range d.Commands {
 		for i, o := range c.Outcomes {
 			if o.ByHand {

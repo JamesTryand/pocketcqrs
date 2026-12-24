@@ -42,6 +42,7 @@ const accountsBehaviour = `package ledger
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/jamestryand/pocketcqrs/decider"
@@ -51,10 +52,18 @@ import (
 func RequestRefundOutcome0(s State, cmd decider.Command) bool {
 	var p struct{ Amount float64 }
 	_ = json.Unmarshal(cmd.Payload, &p)
+	if p.Amount < 0 {
+		decider.RefuseFromHook(errors.New("a refund is more than nothing"))
+	}
 	return p.Amount > 500
 }
 
 func CloseGrantRoundOutcome0GrantAwarded(s State, cmd decider.Command) []map[string]any {
+	var p struct{ Period string }
+	_ = json.Unmarshal(cmd.Payload, &p)
+	if p.Period == "" {
+		decider.RefuseFromHook(decider.Refuse("no-period", "say which period"))
+	}
 	return []map[string]any{{"recipientId": "r1", "amount": 120}, {"recipientId": "r2", "amount": 80}}
 }
 
@@ -87,6 +96,19 @@ func TestOutcomes(t *testing.T) {
 			if got[i] != c.want[i] {
 				t.Errorf("%s %s: event %d is %s, want %s", c.name, c.payload, i, got[i], c.want[i])
 			}
+		}
+	}
+}
+
+// a hook refuses: its message is the command's, and nothing is recorded
+func TestHooksRefuse(t *testing.T) {
+	for _, c := range []struct{ name, payload, message, reason string }{
+		{"RequestRefund", ` + "`" + `{"amount":-1}` + "`" + `, "a refund is more than nothing", ""},
+		{"CloseGrantRound", ` + "`" + `{"period":""}` + "`" + `, "say which period", "no-period"},
+	} {
+		evs, err := Ledger().Decide(decider.Command{Name: c.name, Payload: json.RawMessage(c.payload)}, State{})
+		if evs != nil || err == nil || err.Error() != c.message || decider.RefusalReason(err, "ledger") != c.reason {
+			t.Errorf("%s %s: got %v, %v", c.name, c.payload, evs, err)
 		}
 	}
 }
