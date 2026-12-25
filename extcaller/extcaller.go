@@ -1,8 +1,9 @@
 // Package extcaller implements the external-service-caller: a
 // consumers.Consumer that matches committed events against configured
-// rules, calls a third-party REST API through a bounded outbound.Client, and
-// dispatches the response as a follow-up command through a pocketcqrs
-// gateway — never appends a raw event, so the target deployment's decider
+// rules, makes a call to the outside for each (one web request through a
+// bounded outbound.Client, or anything a Go function does), and dispatches
+// the answer as a follow-up command through a pocketcqrs gateway, or, inside
+// the deployment's own process, straight to its deciders (InProcess) — never appends a raw event, so the target deployment's decider
 // keeps authority to accept or reject the result.
 //
 // This is a plain consumers.Consumer, not a reactors.Reactor: Reactor.React
@@ -49,6 +50,17 @@
 // (a 5xx, say) has the call made again after the backoff; a 5xx may mean the
 // call was done, so such a rule sends an idempotency key derived from the
 // event's id.
+//
+// A call that is not one web request. A rule sets Call instead of
+// BuildRequest and HandleResponse: a function from the event to its follow-up
+// commands, for a program to run, a protocol other than HTTP, or several
+// requests that make one call. It differs from the web form in this:
+//   - every error is worth another try, except one marked with Permanent,
+//     which gives up at once;
+//   - a call cut off because the program is stopping is not a try;
+//   - with a GiveUp, the owner is told and no dead letter is written;
+//   - its follow-ups are dispatched until they arrive or are refused: a
+//     deployment that cannot take them now never loses an answer.
 package extcaller
 
 import (
@@ -91,6 +103,9 @@ type Command struct {
 	// both.
 	CausationID   string
 	CorrelationID string
+	// Provenance is the causing event's own, "" when it has none (see
+	// reactors.Dispatch). InProcess carries it on; the HTTP gateway does not.
+	Provenance string
 }
 
 // RetryableError marks a failure worth trying again. From a Gateway: a
@@ -103,6 +118,15 @@ type RetryableError struct{ Err error }
 
 func (e *RetryableError) Error() string { return e.Err.Error() }
 func (e *RetryableError) Unwrap() error { return e.Err }
+
+// PermanentError marks a Rule.Call's failure that no other try can change.
+type PermanentError struct{ Err error }
+
+func (e *PermanentError) Error() string { return e.Err.Error() }
+func (e *PermanentError) Unwrap() error { return e.Err }
+
+// Permanent marks err so that the call is given up at once.
+func Permanent(err error) error { return &PermanentError{Err: err} }
 
 // Gateway dispatches one follow-up command to a pocketcqrs deployment.
 // Satisfied by the value NewGatewayClient returns (which wraps the real
@@ -127,8 +151,9 @@ type FollowUp struct {
 	Payload   json.RawMessage
 }
 
-// Rule maps one event type to an outbound request and maps that request's
-// response to zero or more follow-up commands.
+// Rule maps one event type to a call to the outside, and that call's answer to
+// zero or more follow-up commands: BuildRequest and HandleResponse for one web
+// request, or Call for anything else.
 //
 // Deliberately plain Go functions, not a declarative mapping DSL (URL
 // templates, field-path response extraction, etc.): no real third-party
@@ -145,6 +170,11 @@ type Rule struct {
 	// backoff (until the attempts are spent, then GiveUp); any other error is
 	// a permanent failure for this event (dead-lettered).
 	HandleResponse func(ev events.Event, resp *outbound.Response) ([]FollowUp, error)
+	// Call, instead of BuildRequest and HandleResponse, makes the call itself
+	// and gives its answer's follow-ups (see the package comment). It must stop
+	// when ctx ends, and sets its own time limit: nothing here bounds it, and
+	// one consumer makes one call at a time.
+	Call func(ctx context.Context, ev events.Event) ([]FollowUp, error)
 	// GiveUp, optional, turns a call that will not be made into commands for
 	// the rule's owner (dispatched like any follow-up, after the dead letter
 	// is written). Nil: only the dead letter. It is not asked when the call
@@ -196,7 +226,8 @@ type Config struct {
 	// Rules are matched by event type; at most one Rule may claim a given
 	// EventType.
 	Rules []Rule
-	// Outbound makes the third-party call. Must already be configured with
+	// Outbound makes the web requests; not needed when every rule has a Call.
+	// Must already be configured with
 	// this deployment's global host allow-list — extcaller does not modify
 	// or bypass it.
 	Outbound *outbound.Client
@@ -240,9 +271,6 @@ func New(cfg Config) (*Consumer, error) {
 	if cfg.Name == "" {
 		return nil, fmt.Errorf("extcaller: Config.Name must not be empty")
 	}
-	if cfg.Outbound == nil {
-		return nil, fmt.Errorf("extcaller: Config.Outbound must not be nil")
-	}
 	if cfg.Gateway == nil {
 		return nil, fmt.Errorf("extcaller: Config.Gateway must not be nil")
 	}
@@ -273,8 +301,12 @@ func New(cfg Config) (*Consumer, error) {
 		if _, dup := rules[r.EventType]; dup {
 			return nil, fmt.Errorf("extcaller: more than one Rule claims event type %q", r.EventType)
 		}
-		if r.BuildRequest == nil || r.HandleResponse == nil {
-			return nil, fmt.Errorf("extcaller: Rule for %q must set BuildRequest and HandleResponse", r.EventType)
+		web := r.BuildRequest != nil && r.HandleResponse != nil
+		if r.Call != nil && (r.BuildRequest != nil || r.HandleResponse != nil) || r.Call == nil && !web {
+			return nil, fmt.Errorf("extcaller: Rule for %q must set BuildRequest and HandleResponse, or Call alone", r.EventType)
+		}
+		if web && cfg.Outbound == nil {
+			return nil, fmt.Errorf("extcaller: Config.Outbound must not be nil: the rule for %q makes a web request", r.EventType)
 		}
 		rules[r.EventType] = r
 	}
@@ -431,13 +463,20 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 	// giveUp dead-letters the event, then, when the rule has a GiveUp, goes on
 	// to dispatch its commands as the entry's follow-ups.
 	giveUp := func(why GiveUpReason) (outbox.Outcome, bool) {
-		c.deadLetter(ctx, ev, fmt.Errorf("%s after %d attempt(s): %w", why.Phase, why.Attempts, why.Cause))
+		if rule.Call == nil || rule.GiveUp == nil {
+			c.deadLetter(ctx, ev, fmt.Errorf("%s after %d attempt(s): %w", why.Phase, why.Attempts, why.Cause))
+		} else {
+			c.cfg.Logger("call given up", "consumer", c.Name(), "event", ev.ID, "attempts", why.Attempts, "error", why.Cause)
+		}
 		if rule.GiveUp == nil {
 			return outbox.Outcome{Done: true}, false
 		}
 		follow, err := rule.GiveUp(ev, why)
 		if err != nil {
 			c.cfg.Logger("give-up not built", "consumer", c.Name(), "event", ev.ID, "error", err)
+			if rule.Call != nil {
+				c.deadLetter(ctx, ev, fmt.Errorf("give-up not built: %w (the call: %w)", err, why.Cause))
+			}
 			return outbox.Outcome{Done: true}, false
 		}
 		w.Called, w.GaveUp, w.FollowUps, w.Next, w.Tries = true, true, follow, 0, 0
@@ -445,7 +484,7 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 	}
 	retry := func(cause error, phase string) outbox.Outcome {
 		w.Tries++
-		if w.Tries >= c.cfg.Retry.MaxAttempts {
+		if rule.Call == nil && w.Tries >= c.cfg.Retry.MaxAttempts {
 			c.deadLetter(ctx, ev, fmt.Errorf("%s after %d attempt(s): %w", phase, w.Tries, cause))
 			return outbox.Outcome{Done: true}
 		}
@@ -464,8 +503,24 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 			}
 			return giveUp(GiveUpReason{Phase: phase, Cause: cause, Attempts: w.Tries, Unknown: unknown})
 		}
-		req, err := rule.BuildRequest(ev)
-		if err != nil {
+		if rule.Call != nil {
+			follow, err := rule.Call(ctx, ev)
+			var never *PermanentError
+			switch {
+			case err == nil:
+				w.FollowUps, w.Called, w.Tries = follow, true, 0
+			case ctx.Err() != nil:
+				return again() // the program is stopping: not a try
+			case errors.As(err, &never):
+				if out, goOn := giveUp(GiveUpReason{Phase: "calling out", Cause: err, Attempts: w.Tries + 1}); !goOn {
+					return out
+				}
+			default:
+				if out, goOn := callFailed(err, "calling out", true); !goOn {
+					return out
+				}
+			}
+		} else if req, err := rule.BuildRequest(ev); err != nil {
 			if out, goOn := giveUp(GiveUpReason{Phase: "building the request", Cause: err}); !goOn {
 				return out
 			}
@@ -510,6 +565,7 @@ func (c *Consumer) Handle(ctx context.Context, e outbox.Entry) outbox.Outcome {
 			IdempotencyKeyParts: c.keyParts(ev, w.GaveUp, i),
 			CausationID:         ev.ID,
 			CorrelationID:       correlationID(ev),
+			Provenance:          metaText(ev, "provenance"),
 		}
 		if err := c.cfg.Gateway.Dispatch(ctx, cmd); err != nil {
 			where := fmt.Sprintf("dispatching follow-up %d/%d (%s %s/%s)", i+1, len(w.FollowUps), f.Name, f.Aggregate, f.ID)
@@ -547,13 +603,18 @@ func (c *Consumer) keyParts(ev events.Event, gaveUp bool, i int) []string {
 // reimplemented here because that helper is unexported, and this is a
 // separate Go module regardless.
 func correlationID(ev events.Event) string {
-	var meta map[string]any
-	if err := json.Unmarshal(ev.Metadata, &meta); err == nil {
-		if corr, ok := meta["correlationId"].(string); ok && corr != "" {
-			return corr
-		}
+	if corr := metaText(ev, "correlationId"); corr != "" {
+		return corr
 	}
 	return ev.ID
+}
+
+// metaText is a text in the event's metadata, "" when there is none.
+func metaText(ev events.Event, key string) string {
+	var meta map[string]any
+	_ = json.Unmarshal(ev.Metadata, &meta) // unreadable metadata says nothing
+	s, _ := meta[key].(string)
+	return s
 }
 
 // gatewayClientAdapter adapts *gatewayclient.Client to Gateway, translating

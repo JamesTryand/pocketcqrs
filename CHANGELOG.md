@@ -7,6 +7,11 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Added
 
+- **A call to the outside that is not one web request.** `extcaller.Rule` takes a `Call` function instead of
+  `BuildRequest` and `HandleResponse`, with `extcaller.Permanent` for a failure no other try can change;
+  `extcaller.InProcess` sends the answers straight to the program's own deciders; and `Host.CallOut` wires both, with
+  the outbox and its worker, in one line. `Config.Outbound` is needed only when a rule makes a web request. Rules that
+  make web requests behave as before.
 - **Questions and richer notes (schema 6.5.0).** A message not worked out yet may stand where an event would, in what
   starts an automation and what a read model is built from. Import leaves out each step an open question starts, builds
   the read model without it, and names both; everything else is generated and verified. An answered question that is still

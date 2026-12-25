@@ -113,7 +113,7 @@ func (c *Client) Dispatch(ctx context.Context, cmd Command) (*Result, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Idempotency-Key", idempotencyKey(cmd.IdempotencyKeyParts))
+	req.Header.Set("Idempotency-Key", IdempotencyKey(cmd.IdempotencyKeyParts))
 	if cmd.CausationID != "" {
 		req.Header.Set("Causation-Id", cmd.CausationID)
 	}
@@ -145,10 +145,10 @@ func (c *Client) Dispatch(ctx context.Context, cmd Command) (*Result, error) {
 	return &Result{Status: resp.StatusCode, Events: decoded.Events}, nil
 }
 
-// idempotencyKey hashes parts into a deterministic header value. Order
+// IdempotencyKey hashes parts into a deterministic header value. Order
 // matters, same as idempotency.Hash on the gateway side: callers must supply
 // the same parts in the same order for the same logical dispatch every time.
-func idempotencyKey(parts []string) string {
+func IdempotencyKey(parts []string) string {
 	h := sha256.New()
 	for _, p := range parts {
 		h.Write([]byte(p))

@@ -322,6 +322,12 @@ cap is the blast radius the primitive exists to bound, and the fact that the
 compiler won't stop you is not a reason to reimplement the same six rules
 slightly differently.
 
+A call that needs its answer recorded, tried again when it fails and given up
+when it keeps failing is what `extcaller` is for. `h.CallOut(name, retry,
+rules...)`, from `Options.Serve`, runs one inside your own program: a rule's
+`Call` is any Go function (git, DNS, a program to run), and its answer goes to
+your own deciders. See the README, "extcaller".
+
 Same rule as JS about **where** it may run: downstream of committed events
 only. A `Decide` or `Evolve` that reaches the network destroys replay
 reproducibility, which is the guarantee everything else rests on.

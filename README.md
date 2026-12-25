@@ -15,7 +15,7 @@ A CQRS + functions-as-a-service backend built on [PocketBase](https://pocketbase
 
 `extcaller` (package `extcaller` + `cmd/extcaller`) is an optional, separately-run component: a
 `consumers.Consumer` that matches committed events against configured `Rule`s, calls a third party
-through a bounded `outbound.Client` (the same allow-list/timeout/concurrency-cap guardrails as this
+(a web request) through a bounded `outbound.Client` (the same allow-list/timeout/concurrency-cap guardrails as this
 repo's own `$http`), and maps the response to follow-up commands dispatched back through the
 gateway — never appends a raw event, so the decider keeps authority to accept or reject the result.
 It runs as its own process, reading `events.db` **read-only**; it never opens it for writing and
@@ -65,6 +65,21 @@ request that cannot be built into commands for the rule's owner (`GiveUpReason.U
 been done), so its decider records the outcome instead of waiting on a dead letter, which is still written for the
 operator. A `HandleResponse` returning `extcaller.RetryableError` (for a 5xx, say) has the call made again after the
 backoff.
+
+**A call that is not one web request, inside your own program.** A rule may set `Call` instead of `BuildRequest` and
+`HandleResponse`: a Go function from the event to its follow-up commands, for a program to run or a protocol other than
+HTTP. An embedder wires it in one line, from `host.Options.Serve`:
+
+```go
+h.CallOut("newest-version", extcaller.RetryPolicy{MaxAttempts: 3, Backoff: 20 * time.Second}, extcaller.Rule{
+	EventType: "VersionAsked", Backfill: true, Call: findIt, GiveUp: sayItWasNotFound})
+```
+
+Every error from `Call` is tried again except one marked with `extcaller.Permanent`; a call cut off by the program
+stopping is not a try; and with a `GiveUp` the owner is told and no dead letter is written. The answers go straight to
+the program's own deciders (`extcaller.InProcess`): an answer its owner refuses is logged and done, and one that cannot be
+taken now is sent until it is. `Call` sets its own time limit, and nothing here checks where it goes: the host
+allow-list is the web form's alone.
 
 `EXTCALLER_GATEWAY_TOKEN` must be set (an environment variable, never a flag). `extcaller.Config.Gateway`
 is a small interface (just the `Dispatch` method), not the concrete HTTP client under

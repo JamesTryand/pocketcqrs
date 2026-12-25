@@ -14,6 +14,7 @@ import (
 	"github.com/jamestryand/pocketcqrs/decider"
 	"github.com/jamestryand/pocketcqrs/emschema"
 	"github.com/jamestryand/pocketcqrs/events"
+	"github.com/jamestryand/pocketcqrs/extcaller"
 	"github.com/jamestryand/pocketcqrs/functions"
 	"github.com/jamestryand/pocketcqrs/outbox"
 	"github.com/jamestryand/pocketcqrs/pii"
@@ -81,6 +82,7 @@ type Host struct {
 	policies       map[cmdauth.Key]cmdauth.Policy
 	erasureRequest *cmdauth.ErasureRequestPolicy
 	closers        []io.Closer
+	callOuts       *outbox.Store
 }
 
 // Checkpoints is the store Engine saves consumer positions to (the event
@@ -222,6 +224,37 @@ func (h *Host) WirePII() (pii.Deps, error) {
 		opts.Outbox = box
 	}
 	return pii.Wire(h.Context, opts)
+}
+
+// CallOut makes a call to the outside after each event a rule names, inside
+// this program: the rule's answer goes straight to this program's own deciders
+// (extcaller.InProcess). Call it from Serve, once for each kind of call: each
+// name is a caller with its own place in the log and its own worker, so a slow
+// one holds up only its own kind. The work waits in callouts.db in the data
+// directory; a call nobody will hear of is a dead letter in the event store.
+// On a node that does not append it does nothing. Each rule has a Call: one
+// that makes a web request through an allow-list is wired with extcaller.New.
+func (h *Host) CallOut(name string, retry extcaller.RetryPolicy, rules ...extcaller.Rule) error {
+	if !h.Writer {
+		return nil
+	}
+	if h.callOuts == nil {
+		box, err := outbox.Open(filepath.Join(h.DataDir, "callouts.db"))
+		if err != nil {
+			return err
+		}
+		h.callOuts = box
+		h.OnClose(box)
+	}
+	log := func(msg string, args ...any) { h.App.Logger().Info(msg, args...) }
+	c, err := extcaller.New(extcaller.Config{Name: name, Rules: rules, Retry: retry, Engine: h.Engine,
+		Gateway: extcaller.InProcess(h.Registry, log), DeadLetters: h.Store, Outbox: h.callOuts, Logger: log})
+	if err != nil {
+		return err
+	}
+	h.Engine.Register(c)
+	go c.Worker().Run(h.Context)
+	return nil
 }
 
 // OnClose closes c when the program shuts down, after the background loops
