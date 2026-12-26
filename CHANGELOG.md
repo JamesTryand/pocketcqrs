@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased
+## v0.43.0 — questions, a command for every matching row, and two likely mistakes named (schema 6.5.0)
 
 ### Fixed
 
@@ -12,6 +12,11 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Added
 
+- **Two mistakes that every scenario can pass with are named when a document is read** (`schema import`), as warnings:
+  - a read model that names no `rowKeyField`, built from an event that carries its id as a field but is recorded under another
+    id: the row lands under that other id, and the next such event there takes it over;
+  - an automation whose command only starts something another command may have started already: it is then refused, and
+    nothing shows it. A scenario that begins with it there, recording or refused, settles it.
 - **`newId` on a command's field (schema 6.5.0)** is accepted: the id of something the command makes. What is generated is the same.
 - **A call to the outside that is not one web request.** `extcaller.Rule` takes a `Call` function instead of
   `BuildRequest` and `HandleResponse`, with `extcaller.Permanent` for a failure no other try can change;

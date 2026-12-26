@@ -58,6 +58,8 @@ func Map(doc *Document, opts Options) (*Mapped, error) {
 	m.mapSlices()
 	m.mapReadModels()
 	m.mapForEachRows()
+	m.warnRowsUnderAnothersID()
+	m.warnAutomationOnlyStarts()
 	if err := rep.Err(); err != nil {
 		return &Mapped{Report: rep}, err
 	}

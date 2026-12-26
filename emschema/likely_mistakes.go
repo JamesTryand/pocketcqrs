@@ -1,0 +1,136 @@
+package emschema
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/jamestryand/pocketcqrs/scaffold"
+)
+
+// Two mistakes a document can hold while every scenario in it passes. Each is
+// visible in the document alone, and each is only a warning: the same shape is
+// sometimes meant, and a scenario showing the case settles it.
+
+// warnRowsUnderAnothersID: a read model with no rowKeyField keeps each row
+// under the id of the stream the event is on. An event that carries the read
+// model's id as an ordinary field, beside a different id of its own, is about
+// that row and lands on another: the next such event takes the same row over.
+func (m *mapper) warnRowsUnderAnothersID() {
+	for _, id := range sortedKeys(m.doc.ReadModels) {
+		rm := m.doc.ReadModels[id]
+		if rm.RowKeyField != "" || rm.RowsPerListItem != nil || rm.Projection == ProjectionHand {
+			continue
+		}
+		key := idField(rm.Fields)
+		if key == "" {
+			continue
+		}
+		rollups := rollupEvents(rm.Fields)
+		var wrong []string
+		own := ""
+		for _, evID := range rm.BuiltFromEventIDs {
+			fields := m.doc.Events[evID].Fields
+			evKey := idField(fields)
+			if rollups[evID] || evKey == "" || evKey == key || !hasField(fields, key) {
+				continue
+			}
+			wrong, own = append(wrong, evID), evKey
+		}
+		if len(wrong) > 0 {
+			m.rep.warnf("read model %q has a row per %q, but %s carries %q as a field and is recorded under %q: its row is "+
+				"kept under %q, and the next such event there takes it over. If each %q is to have its own row, name it: "+
+				"\"rowKeyField\": %q", id, key, strings.Join(wrong, ", "), key, own, own, key, key)
+		}
+	}
+}
+
+// warnAutomationOnlyStarts: an automation whose command only starts a stream,
+// sent to a stream its event names but does not itself belong to, when another
+// command starts the same kind of stream. If that one came first, this command
+// is refused as "already exists" and nobody sees it.
+func (m *mapper) warnAutomationOnlyStarts() {
+	for _, s := range m.doc.Slices {
+		// an answer to a call out is guarded on purpose: a call has one outcome
+		if s.Pattern != PatternAutomation || s.Effect != nil || s.ForEach != nil {
+			continue
+		}
+		agg, ok := m.quietAggregate(s.CommandID)
+		if !ok || m.namesOwnStream(s) || m.showsRefusedWhenThere(s, agg) {
+			continue
+		}
+		name := m.commandName(s.CommandID)
+		var others []string
+		startsOnly := false
+		for _, c := range m.byAggregate[agg].Commands {
+			switch {
+			case c.Name == name:
+				startsOnly = c.Once && !c.CanBeginAgain
+			case !c.RequiresExisting:
+				others = append(others, c.Name)
+			}
+		}
+		if startsOnly && len(others) > 0 {
+			m.rep.warnf("automation %q sends %q, which only starts a %s, to the one its event names in %q; %s can start "+
+				"it first, and then this is refused as already there and nothing shows it. If it can be there already, "+
+				"add a scenario that begins with it: what it records, or that it is refused", s.ID, s.CommandID, agg, s.TargetIDField, strings.Join(others, ", "))
+		}
+	}
+}
+
+// quietAggregate is aggregateFor without its report: mapping already made it.
+func (m *mapper) quietAggregate(commandID string) (string, bool) {
+	for _, tagged := range []string{m.doc.Commands[commandID].Aggregate, m.opts.AggregateOverrides[commandID]} {
+		if tagged != "" {
+			agg := LowerFirst(scaffold.SanitizeName(tagged))
+			_, ok := m.byAggregate[agg]
+			return agg, ok
+		}
+	}
+	return "", false
+}
+
+// showsRefusedWhenThere: the document says the refusal is meant.
+func (m *mapper) showsRefusedWhenThere(s Slice, agg string) bool {
+	return slices.ContainsFunc(s.Scenarios, func(sc Scenario) bool {
+		return sc.Kind == KindError && m.scenarioNetExists(sc, agg)
+	})
+}
+
+// namesOwnStream: the target id is the trigger's own id, so there is one
+// target for each trigger's stream, and starting it is the ordinary case.
+func (m *mapper) namesOwnStream(s Slice) bool {
+	for _, evID := range s.TriggerEventIDs {
+		if idField(m.doc.Events[evID].Fields) != s.TargetIDField {
+			return false
+		}
+	}
+	return true
+}
+
+func idField(fields []Field) string {
+	for _, f := range fields {
+		if f.IDAttribute {
+			return f.Name
+		}
+	}
+	return ""
+}
+
+// rollupEvents: the events a count, sum or groupBy reads. They name their row
+// by a field of their own and are never merged into the row of their stream.
+func rollupEvents(fields []Field) map[string]bool {
+	out := map[string]bool{}
+	var add func([]Field)
+	add = func(fields []Field) {
+		for _, f := range fields {
+			if d := f.Derivation; d != nil {
+				for _, id := range slices.Concat(d.IncrementOnEventIDs, d.DecrementOnEventIDs, d.AddOnEventIDs, d.SubtractOnEventIDs) {
+					out[id] = true
+				}
+			}
+			add(f.Subfields)
+		}
+	}
+	add(fields)
+	return out
+}
