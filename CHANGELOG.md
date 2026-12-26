@@ -7,6 +7,7 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ### Added
 
+- **`newId` on a command's field (schema 6.5.0)** is accepted: the id of something the command makes. What is generated is the same.
 - **A call to the outside that is not one web request.** `extcaller.Rule` takes a `Call` function instead of
   `BuildRequest` and `HandleResponse`, with `extcaller.Permanent` for a failure no other try can change;
   `extcaller.InProcess` sends the answers straight to the program's own deciders; and `Host.CallOut` wires both, with

@@ -482,6 +482,7 @@ type Field struct {
 	Optional    bool   `json:"optional,omitempty"`
 	Cardinality string `json:"cardinality,omitempty"` // single | list
 	IDAttribute bool   `json:"idAttribute,omitempty"`
+	NewID       bool   `json:"newId,omitempty"` // schema 6.5.0: the id of something the command makes
 	PII         bool   `json:"pii,omitempty"`
 	// PIISubject (schema 3.0.0) names the sibling field whose value is the
 	// id of the data subject this PII value belongs to: the value is
