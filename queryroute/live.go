@@ -109,6 +109,8 @@ func live(re *core.RequestEvent, spec Spec, cfg Config, terms url.Values) error 
 	if !ok {
 		return re.JSON(http.StatusInternalServerError, map[string]string{"error": "streaming is not supported"})
 	}
+	// the stream lasts as long as it is watched, not as long as the server gives an answer to be written
+	_ = http.NewResponseController(re.Response).SetWriteDeadline(time.Time{})
 	header := re.Response.Header()
 	header.Set("Content-Type", "text/event-stream")
 	header.Set("Cache-Control", "no-store")

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -90,6 +91,8 @@ func (s *State) serveCatalogLive(re *core.RequestEvent) error {
 	if err != nil {
 		return apis.NewBadRequestError(err.Error(), err)
 	}
+	// the stream lasts as long as it is watched, not as long as the server gives an answer to be written
+	_ = http.NewResponseController(re.Response).SetWriteDeadline(time.Time{})
 	h := re.Response.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")

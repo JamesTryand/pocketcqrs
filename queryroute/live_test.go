@@ -131,6 +131,16 @@ func TestLiveRouteSendsTheViewersResultAndChanges(t *testing.T) {
 	}
 }
 
+// The server gives an answer only so long to be written (PocketBase: five minutes). A live view goes on for as long as it is watched.
+func TestLiveRouteOutlivesTheServersTimeLimit(t *testing.T) {
+	srv, _, tokens := accessFixture(t, tickets)
+	srv.Config.WriteTimeout = time.Nanosecond // over before anything is sent
+	live := openLive(t, srv.URL, tokens["a2"], queryroute.PathPrefix+"tickets/live")
+	if name, data := live.next(); name != "view" || viewKeys(t, data, "ticketId") != "t2" {
+		t.Fatalf("past the limit: %q %s", name, data)
+	}
+}
+
 // QUERY (v0.36.0) follows the same view with its terms in the body: the first push, then each change that commits.
 func TestLiveRouteByQueryFollowsChanges(t *testing.T) {
 	srv, app, tokens := accessFixture(t, tickets)

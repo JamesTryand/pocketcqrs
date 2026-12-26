@@ -5,6 +5,11 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ## Unreleased
 
+### Fixed
+
+- **A live view is no longer cut after five minutes.** The live read routes and the live catalog were under the web server's limit for
+  writing an answer, so the first change after that ended the connection, and whoever watched had to connect again.
+
 ### Added
 
 - **`newId` on a command's field (schema 6.5.0)** is accepted: the id of something the command makes. What is generated is the same.
