@@ -1,6 +1,8 @@
 package functions
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -254,6 +256,13 @@ func declaration(name string, t triggers) (*Declaration, error) {
 //	                                                only — commands leave no trace
 //	                                                in the log, so nothing else can
 //	                                                report them.
+//	//@continues <Command> <field>               -> the command opens a stream that
+//	                                                continues the one <field> names
+//	//@carriesTo <EventType> <field>             -> the event closes its stream and
+//	                                                brings its state forward into
+//	                                                the one <field> names
+//	//@stateVersion <version>                    -> names how evolve folds the state;
+//	                                                the source's own hash without it
 //	//@transform <Type> <from> <to>              -> upcaster fn transform_<Type>_<from>_to_<to>
 //
 // Event/http files may combine freely; projection and decider files must
@@ -420,20 +429,39 @@ func buildDeciderSpec(rt *GojaRuntime, filename, src string, t triggers, hand st
 		// bindings removed (no Date, no I/O), and nowhere else
 		src = src + "\n;\n" + hand
 	}
+	// without a declared version any change to the source may be one to its fold
+	stateVersion := t.stateVersion
+	if stateVersion == "" {
+		sum := sha256.Sum256([]byte(src))
+		stateVersion = hex.EncodeToString(sum[:8])
+	}
+	for ev := range t.carriesTo {
+		if !contains(t.handles, ev) {
+			return nil, fmt.Errorf("functions: %s: //@carriesTo names %q, which is not in //@handles", filename, ev)
+		}
+	}
+	for cmd := range t.continues {
+		if len(t.commands) > 0 && !contains(t.commands, cmd) {
+			return nil, fmt.Errorf("functions: %s: //@continues names command %q, which is not in //@commands", filename, cmd)
+		}
+	}
 	prog, err := goja.Compile(filename, src, false)
 	if err != nil {
 		return nil, fmt.Errorf("functions: compile %s: %w", filename, err)
 	}
 	return &DeciderSpec{
-		Aggregate:  t.decider,
-		Handles:    t.handles,
-		Commands:   t.commands,
-		Produces:   t.produces,
-		Transforms: t.transforms,
-		Hooks:      t.hooks,
-		Authorize:  t.authorize,
-		Prog:       prog,
-		runtime:    rt,
+		Aggregate:    t.decider,
+		Handles:      t.handles,
+		Commands:     t.commands,
+		Produces:     t.produces,
+		Transforms:   t.transforms,
+		Hooks:        t.hooks,
+		Authorize:    t.authorize,
+		StateVersion: stateVersion,
+		Continues:    t.continues,
+		CarriesTo:    t.carriesTo,
+		Prog:         prog,
+		runtime:      rt,
 	}, nil
 }
 
@@ -467,6 +495,11 @@ type triggers struct {
 	// //@authorize <Command> <policy JSON> (optional): who may send the
 	// command, enforced by the stock server's gateway; keyed by command
 	authorize map[string]cmdauth.Policy
+	// //@stateVersion <version>, //@continues <Command> <field> and
+	// //@carriesTo <EventType> <field> (optional): decider.Decider's fields
+	stateVersion string
+	continues    map[string]string
+	carriesTo    map[string]string
 }
 
 func (t triggers) empty() bool {
@@ -606,6 +639,26 @@ func parseTriggers(src string) (triggers, error) {
 				return t, fmt.Errorf("//@hand wants one file name beside this one, ending .js")
 			}
 			t.hand = fields[1]
+		case "stateVersion":
+			if len(fields) != 2 || t.stateVersion != "" {
+				return t, fmt.Errorf("//@stateVersion wants one version, once")
+			}
+			t.stateVersion = fields[1]
+		case "continues", "carriesTo":
+			if len(fields) != 3 || !validName.MatchString(fields[2]) {
+				return t, fmt.Errorf("//@%s wants a name and the field holding the other stream's id", fields[0])
+			}
+			into := &t.continues
+			if fields[0] == "carriesTo" {
+				into = &t.carriesTo
+			}
+			if *into == nil {
+				*into = map[string]string{}
+			}
+			if _, dup := (*into)[fields[1]]; dup {
+				return t, fmt.Errorf("//@%s declared twice for %q", fields[0], fields[1])
+			}
+			(*into)[fields[1]] = fields[2]
 		case "hooks":
 			for _, name := range fields[1:] {
 				if !validName.MatchString(name) {

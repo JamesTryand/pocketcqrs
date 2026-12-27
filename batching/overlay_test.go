@@ -48,7 +48,7 @@ func TestOverlayLoadStreamMergesDurableAndPending(t *testing.T) {
 	}
 
 	ov := newOverlay(store)
-	ov.record("task", "t1", []events.NewEvent{{Type: "TaskCompleted", Data: json.RawMessage(`{}`)}}, 1)
+	ov.record(events.DecidedCommand{Aggregate: "task", AggregateID: "t1", NewEvents: []events.NewEvent{{Type: "TaskCompleted", Data: json.RawMessage(`{}`)}}, ExpectedSequence: 1})
 
 	stream, err := ov.LoadStream(ctx, "task", "t1")
 	if err != nil {
@@ -70,8 +70,8 @@ func TestOverlayRecordAccumulatesAcrossMultipleCalls(t *testing.T) {
 	ctx := context.Background()
 
 	ov := newOverlay(store)
-	ov.record("task", "t1", []events.NewEvent{{Type: "TaskCreated", Data: json.RawMessage(`{}`)}}, 0)
-	ov.record("task", "t1", []events.NewEvent{{Type: "TaskCompleted", Data: json.RawMessage(`{}`)}}, 1)
+	ov.record(events.DecidedCommand{Aggregate: "task", AggregateID: "t1", NewEvents: []events.NewEvent{{Type: "TaskCreated", Data: json.RawMessage(`{}`)}}, ExpectedSequence: 0})
+	ov.record(events.DecidedCommand{Aggregate: "task", AggregateID: "t1", NewEvents: []events.NewEvent{{Type: "TaskCompleted", Data: json.RawMessage(`{}`)}}, ExpectedSequence: 1})
 
 	stream, err := ov.LoadStream(ctx, "task", "t1")
 	if err != nil {
@@ -87,7 +87,7 @@ func TestOverlayRecordEmptyIsNoop(t *testing.T) {
 	ctx := context.Background()
 
 	ov := newOverlay(store)
-	ov.record("task", "t1", nil, 0)
+	ov.record(events.DecidedCommand{Aggregate: "task", AggregateID: "t1"})
 
 	stream, err := ov.LoadStream(ctx, "task", "t1")
 	if err != nil {
@@ -103,7 +103,7 @@ func TestOverlayDoesNotLeakBetweenStreams(t *testing.T) {
 	ctx := context.Background()
 
 	ov := newOverlay(store)
-	ov.record("task", "t1", []events.NewEvent{{Type: "TaskCreated", Data: json.RawMessage(`{}`)}}, 0)
+	ov.record(events.DecidedCommand{Aggregate: "task", AggregateID: "t1", NewEvents: []events.NewEvent{{Type: "TaskCreated", Data: json.RawMessage(`{}`)}}, ExpectedSequence: 0})
 
 	stream, err := ov.LoadStream(ctx, "task", "t2")
 	if err != nil {

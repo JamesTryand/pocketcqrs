@@ -3,6 +3,7 @@ package functions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,7 +85,6 @@ type DeciderDryRun struct {
 // stream ("" = all streams). Evolve errors fail the run.
 func DryRunDecider(store *events.Store, spec *DeciderSpec, streamID string) (*DeciderDryRun, error) {
 	ctx := context.Background()
-	d := spec.UntypedDecider()
 	out := &DeciderDryRun{Aggregate: spec.Aggregate}
 
 	var ids []string
@@ -99,30 +99,11 @@ func DryRunDecider(store *events.Store, spec *DeciderSpec, streamID string) (*De
 	}
 
 	for _, id := range ids {
-		stream, err := store.LoadStream(ctx, spec.Aggregate, id)
+		state, folded, err := spec.foldStream(ctx, store, id)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("dryrun: %s: %w", spec.Aggregate, err)
 		}
-		state := d.Initial()
-		for _, ev := range stream {
-			// upcast explicitly with the CANDIDATE spec: new transforms
-			// under test must fire even if the store's upcaster (built
-			// from the deployed specs) does not know them yet (idempotent
-			// otherwise — transforms fire only on exact version match)
-			if ev, err = spec.upcast(ev); err != nil {
-				return nil, fmt.Errorf("dryrun: upcasting %s/%s failed at %s#%d: %w",
-					spec.Aggregate, id, ev.Type, ev.Sequence, err)
-			}
-			if !contains(spec.Handles, ev.Type) {
-				return nil, fmt.Errorf("dryrun: stream %s contains %s which is not declared in //@handles",
-					id, ev.Type)
-			}
-			if state, err = d.Evolve(state, ev); err != nil {
-				return nil, fmt.Errorf("dryrun: folding %s/%s failed at %s#%d: %w",
-					spec.Aggregate, id, ev.Type, ev.Sequence, err)
-			}
-			out.Events++
-		}
+		out.Events += folded
 		out.Streams++
 		if streamID != "" {
 			out.State = state
@@ -164,30 +145,42 @@ func DryRunDecide(store *events.Store, spec *DeciderSpec, streamID string, cmd d
 		return nil, err
 	}
 
-	ctx := context.Background()
-	d := spec.UntypedDecider()
-	stream, err := store.LoadStream(ctx, spec.Aggregate, streamID)
-	if err != nil {
-		return nil, err
-	}
-	state := d.Initial()
-	for _, ev := range stream {
-		if ev, err = spec.upcast(ev); err != nil {
-			return nil, fmt.Errorf("dryrun: upcasting %s/%s failed at %s#%d: %w",
-				spec.Aggregate, streamID, ev.Type, ev.Sequence, err)
-		}
-		if state, err = d.Evolve(state, ev); err != nil {
-			return nil, fmt.Errorf("dryrun: folding %s/%s failed at %s#%d: %w",
-				spec.Aggregate, streamID, ev.Type, ev.Sequence, err)
-		}
-	}
-
-	// from here down, and ONLY here, a failure is the domain's answer
-	produced, err := d.Decide(cmd, state, meta)
-	if err != nil {
+	// decided by the registry, so the dry run follows the same rules as a
+	// command does, on a stream that continues another too
+	reg := decider.NewRegistry(store)
+	reg.RegisterUntyped(spec.Aggregate, spec.UntypedDecider())
+	decision, err := reg.Decide(context.Background(), candidateLoader{Store: store, spec: spec}, spec.Aggregate, streamID, cmd, meta)
+	switch {
+	case err == nil:
+	case decider.IsRejection(err), errors.Is(err, decider.ErrDecideFault):
+		// here, and ONLY here, a failure is the domain's answer
 		return &DecideDryRun{Rejected: true, Message: err.Error()}, nil
+	default:
+		return nil, fmt.Errorf("dryrun: %s/%s: %w", spec.Aggregate, streamID, err)
 	}
-	return &DecideDryRun{Produced: produced}, nil
+	out := &DecideDryRun{Produced: decision.Events}
+	for i := range out.Produced {
+		out.Produced[i].Metadata = nil // the registry's own; decide gave none
+	}
+	return out, nil
+}
+
+// candidateLoader is the store with the candidate's own upcasting, which the
+// store's does not know yet.
+type candidateLoader struct {
+	*events.Store
+	spec *DeciderSpec
+}
+
+func (l candidateLoader) LoadStream(ctx context.Context, aggregate, id string) ([]events.Event, error) {
+	stream, err := l.Store.LoadStream(ctx, aggregate, id)
+	for i := range stream {
+		if err != nil {
+			break
+		}
+		stream[i], err = l.spec.upcast(stream[i])
+	}
+	return stream, err
 }
 
 // ProjectionDryRun reports a projection simulation over history.

@@ -161,6 +161,22 @@ type Decider[S any] struct {
 	// them, an export cannot reproduce them, and nothing can validate a
 	// payload later.
 	Commands []string
+
+	// StateVersion names how Evolve folds this state: change it whenever
+	// Evolve or the state's shape changes. A state brought forward from an
+	// earlier stream is read only by the version that made it; any other
+	// replays that stream. Without one, no stream of this aggregate can be
+	// brought forward.
+	StateVersion string
+	// Continues names, for each command that opens a stream continuing
+	// another, the payload field holding that other stream's id. Such a
+	// command is decided on the other stream's state.
+	Continues map[string]string
+	// CarriesTo names, for each event that closes its stream, the field
+	// holding the id of the stream that continues it. The state is written
+	// there, as sequence 0, with the event; the closed stream then refuses
+	// every command.
+	CarriesTo map[string]string
 }
 
 // Registry maps aggregate names to their deciders and executes commands.
@@ -179,6 +195,12 @@ type erased struct {
 	evolve   func(any, events.Event) (any, error)
 	commands []string
 
+	encode       func(any) (json.RawMessage, error)
+	decode       func(json.RawMessage) (any, error)
+	stateVersion string
+	continues    map[string]string
+	carries      map[string]string
+
 	// personal-data hooks, set by RegisterProtected; nil means none.
 	reveal  func(context.Context, any, Command) (any, Command, error)
 	protect func(context.Context, string, []events.NewEvent) ([]events.NewEvent, error)
@@ -193,6 +215,10 @@ type Untyped struct {
 	Evolve  func(state any, ev events.Event) (any, error)
 	// Commands optionally names the commands accepted — see Decider.Commands.
 	Commands []string
+	// StateVersion, Continues and CarriesTo are Decider's.
+	StateVersion string
+	Continues    map[string]string
+	CarriesTo    map[string]string
 }
 
 // NewRegistry creates a Registry executing commands against store.
@@ -227,6 +253,13 @@ func Register[S any](r *Registry, aggregate string, d *Decider[S]) {
 			return d.Evolve(state.(S), ev)
 		},
 		commands: d.Commands,
+		encode:   func(state any) (json.RawMessage, error) { return encodeState(state.(S)) },
+		decode: func(raw json.RawMessage) (any, error) {
+			var state S
+			err := json.Unmarshal(raw, &state)
+			return state, err
+		},
+		stateVersion: d.StateVersion, continues: d.Continues, carries: d.CarriesTo,
 	}
 }
 
@@ -236,6 +269,13 @@ func (r *Registry) RegisterUntyped(aggregate string, d Untyped) {
 	defer r.mu.Unlock()
 	r.deciders[aggregate] = erased{
 		initial: d.Initial, decide: d.Decide, evolve: d.Evolve, commands: d.Commands,
+		encode: func(state any) (json.RawMessage, error) { return json.Marshal(state) },
+		decode: func(raw json.RawMessage) (any, error) {
+			var state any
+			err := json.Unmarshal(raw, &state)
+			return state, err
+		},
+		stateVersion: d.StateVersion, continues: d.Continues, carries: d.CarriesTo,
 	}
 }
 
@@ -317,14 +357,14 @@ func (r *Registry) Handle(ctx context.Context, aggregate, id string, cmd Command
 // context, and it is recorded in the produced events — the time the
 // decider saw is part of history.
 func (r *Registry) HandleWithMeta(ctx context.Context, aggregate, id string, cmd Command, meta map[string]any) ([]events.Event, error) {
-	newEvents, expectedSequence, err := r.DecideWithMeta(ctx, r.store, aggregate, id, cmd, meta)
+	decision, err := r.Decide(ctx, r.store, aggregate, id, cmd, meta)
 	if err != nil {
 		return nil, err
 	}
-	if len(newEvents) == 0 {
+	if len(decision.Events) == 0 {
 		return nil, nil
 	}
-	return r.store.Append(ctx, aggregate, id, expectedSequence, newEvents)
+	return r.store.AppendDecided(ctx, decision.Command(aggregate, id, ""))
 }
 
 // EventsWithIdempotencyID is what one keyed request appended to a stream
@@ -343,25 +383,40 @@ type StreamLoader interface {
 	LoadStream(ctx context.Context, aggregate, id string) ([]events.Event, error)
 }
 
-// DecideWithMeta is HandleWithMeta's fold-and-decide half, without the
+// DecideWithMeta is Decide for a caller that appends with events.Store.Append,
+// which can neither check another stream nor bring a state forward: it
+// refuses a decision needing either, rather than let half of it be stored.
+func (r *Registry) DecideWithMeta(ctx context.Context, loader StreamLoader, aggregate, id string, cmd Command, meta map[string]any) ([]events.NewEvent, int64, error) {
+	d, err := r.Decide(ctx, loader, aggregate, id, cmd, meta)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(d.Unchanged) > 0 || d.Carry != nil {
+		return nil, 0, Fault(fmt.Errorf("decider: %s/%s continues or closes a stream; use Registry.Decide and events.Store.AppendDecided", aggregate, id))
+	}
+	return d.Events, d.ExpectedSequence, nil
+}
+
+// Decide is HandleWithMeta's fold-and-decide half, without the
 // append: it loads the stream via loader (not necessarily the registry's
 // own store), folds state, decides, merges meta onto every produced event's
-// metadata exactly as HandleWithMeta does, and returns the events plus the
-// expected sequence they were decided against — leaving the caller in
+// metadata exactly as HandleWithMeta does, and returns the decision: the
+// events and what they were decided against — leaving the caller in
 // control of when and how the append transaction happens.
 //
 // "now" is stamped into meta under the same rule HandleWithMeta documents:
 // once at the top, if absent, before deciding — a caller that needs a
 // decide replayed later to reproduce byte-identical events (see the
 // batching writer's crash-recovery requirements) must capture and reuse
-// meta itself; DecideWithMeta only ever fills in what's missing, never
+// meta itself; Decide only ever fills in what's missing, never
 // re-derives what's already there.
-func (r *Registry) DecideWithMeta(ctx context.Context, loader StreamLoader, aggregate, id string, cmd Command, meta map[string]any) ([]events.NewEvent, int64, error) {
+func (r *Registry) Decide(ctx context.Context, loader StreamLoader, aggregate, id string, cmd Command, meta map[string]any) (Decision, error) {
+	none := Decision{}
 	r.mu.RLock()
 	d, ok := r.deciders[aggregate]
 	r.mu.RUnlock()
 	if !ok {
-		return nil, 0, fmt.Errorf("%w: %q", ErrUnknownAggregate, aggregate)
+		return none, fmt.Errorf("%w: %q", ErrUnknownAggregate, aggregate)
 	}
 
 	if meta == nil {
@@ -370,17 +425,27 @@ func (r *Registry) DecideWithMeta(ctx context.Context, loader StreamLoader, aggr
 	if _, ok := meta["now"]; !ok {
 		meta["now"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
+	// the registry's own words: nobody else says what a stream continues
+	delete(meta, events.ContinuesField)
+	delete(meta, events.CarriedToField)
 
-	stream, err := loader.LoadStream(ctx, aggregate, id)
+	rep, err := LoadReplay(ctx, loader, aggregate, id, d.stateVersion)
 	if err != nil {
-		return nil, 0, &LoadError{Err: err}
+		return none, &LoadError{Err: err}
+	}
+	if rep.ClosedInto != "" {
+		return none, refuse("%s %q is closed: %q continues it", aggregate, id, rep.ClosedInto)
+	}
+	field, opens := d.continues[cmd.Name]
+	if opens {
+		if rep, err = r.opening(ctx, loader, d, aggregate, id, payloadString(cmd.Payload, field), rep); err != nil {
+			return none, err
+		}
 	}
 
-	state := d.initial()
-	for _, ev := range stream {
-		if state, err = d.evolve(state, ev); err != nil {
-			return nil, 0, fmt.Errorf("decider: evolve %s/%s: %w", aggregate, id, err)
-		}
+	state, err := d.fold(rep)
+	if err != nil {
+		return none, fmt.Errorf("decider: evolve %s/%s: %w", aggregate, id, err)
 	}
 
 	newEvents, err := d.decide(cmd, state, meta)
@@ -391,30 +456,43 @@ func (r *Registry) DecideWithMeta(ctx context.Context, loader StreamLoader, aggr
 	if err != nil && errors.Is(err, ErrRevealRequired) && d.reveal != nil {
 		state, cmd, err = d.reveal(ctx, state, cmd)
 		if err != nil {
-			return nil, 0, fmt.Errorf("decider: reveal %s/%s: %w", aggregate, id, err)
+			return none, fmt.Errorf("decider: reveal %s/%s: %w", aggregate, id, err)
 		}
 		newEvents, err = d.decide(cmd, state, meta)
 	}
 	if err != nil {
 		if errors.Is(err, ErrDecideFault) || errors.Is(err, ErrRevealRequired) {
-			return nil, 0, err
+			return none, err
 		}
-		return nil, 0, &RejectionError{Err: err}
+		return none, &RejectionError{Err: err}
 	}
 
 	if d.protect != nil && len(newEvents) > 0 {
 		if newEvents, err = d.protect(ctx, id, newEvents); err != nil {
-			return nil, 0, fmt.Errorf("decider: protect %s/%s: %w", aggregate, id, err)
+			return none, fmt.Errorf("decider: protect %s/%s: %w", aggregate, id, err)
 		}
 	}
 	for i := range newEvents {
 		if err := encodePayload(&newEvents[i]); err != nil {
-			return nil, 0, fmt.Errorf("decider: encode %s/%s %s: %w", aggregate, id, newEvents[i].Type, err)
+			return none, fmt.Errorf("decider: encode %s/%s %s: %w", aggregate, id, newEvents[i].Type, err)
 		}
 		newEvents[i].Metadata = mergeMeta(newEvents[i].Metadata, meta)
 	}
 
-	return newEvents, int64(len(stream)), nil
+	out := Decision{Events: newEvents, ExpectedSequence: rep.Last, Unchanged: rep.Previous}
+	if len(newEvents) == 0 {
+		return out, nil
+	}
+	if opens {
+		if err := checkOpened(ctx, loader, aggregate, rep); err != nil {
+			return none, err
+		}
+		newEvents[0].Metadata = mergeMeta(newEvents[0].Metadata, map[string]any{events.ContinuesField: rep.Continues})
+	}
+	if out.Carry, err = r.carry(ctx, loader, d, aggregate, id, rep, newEvents); err != nil {
+		return none, err
+	}
+	return out, nil
 }
 
 // encodePayload marshals a typed Payload into Data. It runs after the

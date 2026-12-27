@@ -19,7 +19,7 @@ type EventTypeStat struct {
 func (s *Store) EventTypeStats(ctx context.Context) ([]EventTypeStat, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT aggregate, type, COUNT(*), MIN(version), MAX(version)
-		 FROM events GROUP BY aggregate, type ORDER BY aggregate, MIN(position)`)
+		 FROM events WHERE sequence > 0 GROUP BY aggregate, type ORDER BY aggregate, MIN(position)`)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (s *Store) Checkpoints(ctx context.Context) (map[string]int64, error) {
 // LogTotals returns the total event count and the number of distinct streams.
 func (s *Store) LogTotals(ctx context.Context) (events int64, streams int64, err error) {
 	err = s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*), COUNT(DISTINCT aggregate || char(0x1f) || aggregate_id) FROM events`).
+		`SELECT COUNT(*), COUNT(DISTINCT aggregate || char(0x1f) || aggregate_id) FROM events WHERE sequence > 0`).
 		Scan(&events, &streams)
 	return events, streams, err
 }

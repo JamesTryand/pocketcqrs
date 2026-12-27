@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 )
 
 // DecidedCommand is one command's already-decided-but-not-yet-appended
@@ -21,6 +20,12 @@ type DecidedCommand struct {
 	AggregateID      string
 	ExpectedSequence int64
 	NewEvents        []NewEvent
+	// Unchanged are the other streams the decision was made from (the ones
+	// this stream continues, until they are brought forward): each must still
+	// end where it did.
+	Unchanged []StreamHead
+	// Carry, when set, is the state NewEvents' last event brings forward.
+	Carry *Carry
 }
 
 // ErrBatchAborted is set on every result in a batch that rolled back
@@ -72,10 +77,7 @@ func (s *Store) CommitBatch(ctx context.Context, batch []DecidedCommand) ([]Batc
 		return nil, nil
 	}
 	for _, dc := range batch {
-		if err := checkEncoded(dc.NewEvents); err != nil {
-			return nil, err
-		}
-		if err := checkNotImported(dc.NewEvents); err != nil {
+		if err := checkDecided(dc); err != nil {
 			return nil, err
 		}
 	}
@@ -96,12 +98,7 @@ func (s *Store) CommitBatch(ctx context.Context, batch []DecidedCommand) ([]Batc
 		if v, ok := running[key]; ok {
 			return v, nil
 		}
-		var v int64
-		err := tx.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(sequence), 0) FROM events WHERE aggregate = ? AND aggregate_id = ?`,
-			aggregate, aggregateID,
-		).Scan(&v)
-		return v, err
+		return currentSequence(ctx, tx, aggregate, aggregateID)
 	}
 
 	// Validation pass: every command's ExpectedSequence must match what
@@ -112,59 +109,49 @@ func (s *Store) CommitBatch(ctx context.Context, batch []DecidedCommand) ([]Batc
 	for i, dc := range batch {
 		results[i].CommandID = dc.CommandID
 
-		current, err := getCurrent(dc.Aggregate, dc.AggregateID)
-		if err != nil {
-			return nil, err
-		}
-		if current != dc.ExpectedSequence {
-			results[i].Err = fmt.Errorf("%w: stream %s/%s is at sequence %d, expected %d",
-				ErrConcurrency, dc.Aggregate, dc.AggregateID, current, dc.ExpectedSequence)
+		if err := checkHeads(dc, getCurrent); err != nil {
+			if !errors.Is(err, ErrConcurrency) {
+				return nil, err
+			}
+			results[i].Err = err
 			anyConflict = true
 			continue
 		}
-		bases[i] = current
-		running[streamKey{dc.Aggregate, dc.AggregateID}] = current + int64(len(dc.NewEvents))
+		bases[i] = dc.ExpectedSequence
+		running[streamKey{dc.Aggregate, dc.AggregateID}] = dc.ExpectedSequence + int64(len(dc.NewEvents))
 	}
-	if anyConflict {
+	aborted := func() []BatchResult {
 		for i := range results {
+			results[i].Events = nil
 			if results[i].Err == nil {
 				results[i].Err = ErrBatchAborted
 			}
 		}
-		return results, nil
+		return results
+	}
+	if anyConflict {
+		return aborted(), nil
 	}
 
-	// Insert pass: validation already confirmed every sequence is exactly
-	// right, so this proceeds unconditionally in original batch order.
+	// Insert pass, in original batch order: validation already confirmed every
+	// sequence, so only a stream continued or carried twice stops it.
 	for i, dc := range batch {
 		if len(dc.NewEvents) == 0 {
 			continue
 		}
-		base := bases[i]
-		appended := make([]Event, 0, len(dc.NewEvents))
+		stamped := dc
+		stamped.NewEvents = make([]NewEvent, len(dc.NewEvents))
 		for j, ne := range dc.NewEvents {
-			ev := Event{
-				ID:          newID(),
-				Aggregate:   dc.Aggregate,
-				AggregateID: dc.AggregateID,
-				Sequence:    base + int64(j) + 1,
-				Type:        ne.Type,
-				Data:        ne.Data,
-				Metadata:    stampCommandID(ne.Metadata, dc.CommandID),
-				Version:     ne.Version,
-			}
-			if ev.Version <= 0 {
-				ev.Version = 1
-			}
-			err = tx.QueryRowContext(ctx,
-				`INSERT INTO events (id, aggregate, aggregate_id, sequence, type, data, metadata, version)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING position, created`,
-				ev.ID, ev.Aggregate, ev.AggregateID, ev.Sequence, ev.Type, string(ev.Data), string(ev.Metadata), ev.Version,
-			).Scan(&ev.Position, &ev.Created)
-			if err != nil {
-				return nil, err
-			}
-			appended = append(appended, ev)
+			ne.Metadata = stampCommandID(ne.Metadata, dc.CommandID)
+			stamped.NewEvents[j] = ne
+		}
+		appended, err := writeDecided(ctx, tx, stamped, bases[i])
+		if errors.Is(err, ErrConcurrency) {
+			results[i].Err = err
+			return aborted(), nil // the deferred rollback drops what was inserted
+		}
+		if err != nil {
+			return nil, err
 		}
 		results[i].Events = appended
 	}

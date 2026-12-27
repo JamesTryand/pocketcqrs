@@ -310,7 +310,15 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 
-	_, err := db.Exec(`PRAGMA user_version = 5`)
+	// v6: which stream continues which (see Carry). Unique, so a stream is
+	// continued once; partial, so only a first event that continues costs.
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_continues
+		ON events (aggregate, json_extract(metadata, '$.continues'))
+		WHERE json_extract(metadata, '$.continues') IS NOT NULL`); err != nil {
+		return err
+	}
+
+	_, err := db.Exec(`PRAGMA user_version = 6`)
 	return err
 }
 
@@ -323,83 +331,12 @@ func (s *Store) Close() error { return s.db.Close() }
 // reactors, cron) -- those belong to the one node that can write.
 func (s *Store) ReadOnly() bool { return s.readOnly }
 
-// Append atomically validates expectedSequence against the stream's current
-// length and appends evts. Sequences are 1-based and contiguous, so the
-// expected sequence equals the number of events already in the stream.
+// Append atomically validates expectedSequence against the sequence of the
+// stream's last event (0 when it has none) and appends evts. Sequences are
+// 1-based and contiguous; sequence 0 is reserved (see Carry).
 func (s *Store) Append(ctx context.Context, aggregate, aggregateID string, expectedSequence int64, evts []NewEvent) ([]Event, error) {
-	if s.readOnly {
-		return nil, ErrReadOnly
-	}
-	if len(evts) == 0 {
-		return nil, nil
-	}
-	if err := checkEncoded(evts); err != nil {
-		return nil, err
-	}
-	if err := checkNotImported(evts); err != nil {
-		return nil, err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	var current int64
-	err = tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(sequence), 0) FROM events WHERE aggregate = ? AND aggregate_id = ?`,
-		aggregate, aggregateID,
-	).Scan(&current)
-	if err != nil {
-		return nil, err
-	}
-	if current != expectedSequence {
-		return nil, fmt.Errorf("%w: stream %s/%s is at sequence %d, expected %d",
-			ErrConcurrency, aggregate, aggregateID, current, expectedSequence)
-	}
-
-	appended := make([]Event, 0, len(evts))
-	for i, ne := range evts {
-		meta := ne.Metadata
-		if len(meta) == 0 {
-			meta = json.RawMessage(`{}`)
-		}
-		ev := Event{
-			ID:          newID(),
-			Aggregate:   aggregate,
-			AggregateID: aggregateID,
-			Sequence:    current + int64(i) + 1,
-			Type:        ne.Type,
-			Data:        ne.Data,
-			Metadata:    meta,
-			Version:     ne.Version,
-		}
-		if ev.Version <= 0 {
-			ev.Version = 1
-		}
-		err = tx.QueryRowContext(ctx,
-			`INSERT INTO events (id, aggregate, aggregate_id, sequence, type, data, metadata, version)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING position, created`,
-			ev.ID, ev.Aggregate, ev.AggregateID, ev.Sequence, ev.Type, string(ev.Data), string(ev.Metadata), ev.Version,
-		).Scan(&ev.Position, &ev.Created)
-		if err != nil {
-			return nil, err
-		}
-		appended = append(appended, ev)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	for _, ev := range appended {
-		s.publish(ev)
-	}
-	return appended, nil
+	return s.AppendDecided(ctx, DecidedCommand{Aggregate: aggregate, AggregateID: aggregateID,
+		ExpectedSequence: expectedSequence, NewEvents: evts})
 }
 
 // ImportEvents bulk-inserts previously-committed events (as produced by
@@ -475,7 +412,9 @@ func (s *Store) ImportEvents(ctx context.Context, evts []Event) ([]Event, error)
 	}
 
 	for _, ev := range imported {
-		s.publish(ev)
+		if !IsCarriedState(ev) {
+			s.publish(ev)
+		}
 	}
 	return imported, nil
 }
@@ -553,7 +492,9 @@ func checkImportCollisions(ctx context.Context, q queryRower, evts []Event) erro
 	return nil
 }
 
-// LoadStream returns all events of one stream in sequence order.
+// LoadStream returns all events of one stream in sequence order, its
+// sequence 0 first where it has one. What to replay is decider.LoadReplay's
+// question: this stream alone may not be all of it.
 func (s *Store) LoadStream(ctx context.Context, aggregate, aggregateID string) ([]Event, error) {
 	evs, err := s.loadStreamRows(ctx, aggregate, aggregateID)
 	if err != nil {
@@ -627,7 +568,7 @@ type StreamInfo struct {
 // ListStreamInfos returns one row per stream, ordered by aggregate and
 // stream id. An empty aggregate lists streams of every aggregate type.
 func (s *Store) ListStreamInfos(ctx context.Context, aggregate string) ([]StreamInfo, error) {
-	query := `SELECT aggregate, aggregate_id, COUNT(*), MAX(position), MAX(created)
+	query := `SELECT aggregate, aggregate_id, SUM(sequence > 0), MAX(position), MAX(created)
 		 FROM events`
 	args := []any{}
 	if aggregate != "" {
@@ -653,10 +594,11 @@ func (s *Store) ListStreamInfos(ctx context.Context, aggregate string) ([]Stream
 }
 
 // Poll returns up to limit events with position > after, in position order.
+// It leaves out a stream's sequence 0, which is for replay only (see Carry).
 func (s *Store) Poll(ctx context.Context, after int64, limit int) ([]Event, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT position, id, aggregate, aggregate_id, sequence, type, data, metadata, version, created
-		 FROM events WHERE position > ? ORDER BY position LIMIT ?`,
+		 FROM events WHERE position > ? AND sequence > 0 ORDER BY position LIMIT ?`,
 		after, limit,
 	)
 	if err != nil {
@@ -705,7 +647,7 @@ func (s *Store) QueryEvents(ctx context.Context, q EventQuery) ([]Event, error) 
 		q.Limit = 100
 	}
 	query := `SELECT position, id, aggregate, aggregate_id, sequence, type, data, metadata, version, created
-		 FROM events WHERE position > ?`
+		 FROM events WHERE position > ? AND sequence > 0`
 	args := []any{q.After}
 	if q.Before > 0 {
 		query += ` AND position < ?`
@@ -762,7 +704,7 @@ func (s *Store) EventsBefore(ctx context.Context, types []string, before int64) 
 	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT position, id, aggregate, aggregate_id, sequence, type, data, metadata, version, created
-		 FROM events WHERE position < ? AND type IN (?`+strings.Repeat(", ?", len(types)-1)+`) ORDER BY position`,
+		 FROM events WHERE position < ? AND sequence > 0 AND type IN (?`+strings.Repeat(", ?", len(types)-1)+`) ORDER BY position`,
 		args...)
 	if err != nil {
 		return nil, err

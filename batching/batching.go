@@ -230,7 +230,7 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 			}
 		}
 
-		newEvents, expectedSeq, err := w.registry.DecideWithMeta(ctx, ov, qc.Aggregate, qc.AggregateID,
+		decision, err := w.registry.Decide(ctx, ov, qc.Aggregate, qc.AggregateID,
 			decider.Command{Name: qc.Command, Payload: qc.Payload}, meta)
 		if err != nil {
 			// a domain rejection (or unknown-aggregate) has no side effect
@@ -246,14 +246,11 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 			continue
 		}
 
-		batch = append(batch, events.DecidedCommand{
-			CommandID:        qc.ID,
-			Aggregate:        qc.Aggregate,
-			AggregateID:      qc.AggregateID,
-			ExpectedSequence: expectedSeq,
-			NewEvents:        newEvents,
-		})
-		ov.record(qc.Aggregate, qc.AggregateID, newEvents, expectedSeq)
+		decided := decision.Command(qc.Aggregate, qc.AggregateID, qc.ID)
+		batch = append(batch, decided)
+		if err := ov.record(decided); err != nil {
+			return processed, err
+		}
 	}
 
 	if len(batch) > 0 {

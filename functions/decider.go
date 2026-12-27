@@ -34,8 +34,14 @@ type DeciderSpec struct {
 	// Authorize is the optional //@authorize declaration: command -> who
 	// may send it. Nil or empty: no command of this decider is checked.
 	Authorize map[string]cmdauth.Policy
-	Prog      *goja.Program
-	runtime   *GojaRuntime
+	// StateVersion, Continues and CarriesTo are decider.Decider's, from
+	// //@stateVersion (the source's own hash without one), //@continues and
+	// //@carriesTo.
+	StateVersion string
+	Continues    map[string]string
+	CarriesTo    map[string]string
+	Prog         *goja.Program
+	runtime      *GojaRuntime
 }
 
 // CommandPolicies is the gateway policy table the active JS deciders
@@ -69,7 +75,10 @@ type TransformSpec struct {
 // (idempotent: a transform only fires on an exact From == version match).
 func (spec *DeciderSpec) UntypedDecider() decider.Untyped {
 	return decider.Untyped{
-		Commands: spec.Commands,
+		Commands:     spec.Commands,
+		StateVersion: spec.StateVersion,
+		Continues:    spec.Continues,
+		CarriesTo:    spec.CarriesTo,
 		Initial: func() any {
 			state, err := spec.runtime.runInitial(spec)
 			if err != nil {
@@ -363,31 +372,41 @@ func ValidateDeciderSpec(store *events.Store, spec *DeciderSpec) error {
 	if err != nil {
 		return err
 	}
-	d := spec.UntypedDecider()
 	for _, id := range streamIDs {
-		stream, err := store.LoadStream(ctx, spec.Aggregate, id)
-		if err != nil {
-			return err
-		}
-		state := d.Initial()
-		for _, ev := range stream {
-			// upcast explicitly: validation must not depend on how the
-			// store's upcaster is wired (idempotent if it already fired)
-			if ev, err = spec.upcast(ev); err != nil {
-				return fmt.Errorf("validation: decider %s: upcasting stream %s failed at %s#%d: %w",
-					spec.Aggregate, id, ev.Type, ev.Sequence, err)
-			}
-			if !contains(spec.Handles, ev.Type) {
-				return fmt.Errorf("validation: decider %s: stream %s contains %s which is not declared in //@handles",
-					spec.Aggregate, id, ev.Type)
-			}
-			if state, err = d.Evolve(state, ev); err != nil {
-				return fmt.Errorf("validation: decider %s: folding stream %s failed at %s#%d: %w",
-					spec.Aggregate, id, ev.Type, ev.Sequence, err)
-			}
+		if _, _, err := spec.foldStream(ctx, store, id); err != nil {
+			return fmt.Errorf("validation: decider %s: %w", spec.Aggregate, err)
 		}
 	}
 	return nil
+}
+
+// foldStream folds one stream as the registry would (decider.LoadReplay),
+// returning its state and how many events that took.
+//
+// Each event is upcast with THIS spec first: validation and a dry run must
+// not depend on how the store's upcaster is wired, which knows only the
+// deployed specs (idempotent otherwise: a transform fires only on an exact
+// version match).
+func (spec *DeciderSpec) foldStream(ctx context.Context, store *events.Store, id string) (state any, folded int, err error) {
+	replay, err := decider.LoadReplay(ctx, store, spec.Aggregate, id, spec.StateVersion)
+	if err != nil {
+		return nil, 0, err
+	}
+	state, err = replay.Fold(spec.UntypedDecider(), func(ev events.Event) (events.Event, error) {
+		up, err := spec.upcast(ev)
+		if err != nil {
+			return ev, fmt.Errorf("upcasting stream %s failed at %s#%d: %w", id, ev.Type, ev.Sequence, err)
+		}
+		if !contains(spec.Handles, up.Type) {
+			return ev, fmt.Errorf("stream %s contains %s which is not declared in //@handles", id, up.Type)
+		}
+		return up, nil
+	})
+	var failed *decider.FoldError
+	if errors.As(err, &failed) {
+		return nil, 0, fmt.Errorf("folding stream %s failed at %s#%d: %w", id, failed.Event.Type, failed.Event.Sequence, failed.Err)
+	}
+	return state, len(replay.Events), err
 }
 
 func toInt64(v any) int64 {

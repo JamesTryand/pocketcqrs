@@ -2,6 +2,7 @@ package batching
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jamestryand/pocketcqrs/events"
 )
@@ -41,18 +42,49 @@ func (o *overlay) LoadStream(ctx context.Context, aggregate, id string) ([]event
 		return durable, nil
 	}
 	out := make([]events.Event, 0, len(durable)+len(pending))
+	// a state brought forward in this window goes before everything else
+	for _, ev := range pending {
+		if events.IsCarriedState(ev) {
+			out = append(out, ev)
+		}
+	}
 	out = append(out, durable...)
-	out = append(out, pending...)
+	for _, ev := range pending {
+		if !events.IsCarriedState(ev) {
+			out = append(out, ev)
+		}
+	}
 	return out, nil
+}
+
+// ContinuedBy satisfies decider.Continuer over the same view.
+func (o *overlay) ContinuedBy(ctx context.Context, aggregate, id string) (string, error) {
+	for _, evs := range o.pending {
+		for _, ev := range evs {
+			if ev.Aggregate == aggregate && events.MetadataString(ev.Metadata, events.ContinuesField) == id {
+				return ev.AggregateID, nil
+			}
+		}
+	}
+	return o.store.ContinuedBy(ctx, aggregate, id)
 }
 
 // record stages a just-decided command's events as pending for the rest of
 // this window, so a later command for the same stream sees them via
-// LoadStream. baseSequence is the sequence the command was decided
-// against (durable + prior-pending count at decide time).
-func (o *overlay) record(aggregate, id string, newEvents []events.NewEvent, baseSequence int64) {
+// LoadStream, and the state it brings forward for the stream that takes it.
+func (o *overlay) record(dc events.DecidedCommand) error {
+	aggregate, id, newEvents, baseSequence := dc.Aggregate, dc.AggregateID, dc.NewEvents, dc.ExpectedSequence
 	if len(newEvents) == 0 {
-		return
+		return nil
+	}
+	if dc.Carry != nil {
+		data, err := json.Marshal(dc.Carry.State)
+		if err != nil {
+			return err
+		}
+		key := streamKey(aggregate, dc.Carry.To)
+		o.pending[key] = append(o.pending[key], events.Event{Aggregate: aggregate, AggregateID: dc.Carry.To,
+			Type: events.CarriedStateType, Data: data, Version: 1})
 	}
 	staged := make([]events.Event, len(newEvents))
 	for i, ne := range newEvents {
@@ -68,4 +100,5 @@ func (o *overlay) record(aggregate, id string, newEvents []events.NewEvent, base
 	}
 	key := streamKey(aggregate, id)
 	o.pending[key] = append(o.pending[key], staged...)
+	return nil
 }
