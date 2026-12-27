@@ -195,6 +195,25 @@ as `"reactor:"`: a naming convention for observability
 (`events/stats.go`'s `ReactorFlows` recognizes both prefixes), not a trust
 marker — check `cmd.Provenance` for that, exactly as above.
 
+### A stream that continues another
+
+A stream that would grow for ever can be split, by year say. Three fields of
+`decider.Decider` say how; the schema's `continues` and `carriesTo` generate them.
+
+```go
+Continues:    map[string]string{"OpenYear": "previousId"}, // command: its payload's field
+CarriesTo:    map[string]string{"YearClosed": "nextId"},   // event: its data's field
+StateVersion: "1", // change it whenever State or Evolve changes
+```
+
+- Until the older stream is closed, a decision on the new one replays both.
+- Closing it keeps its state at sequence 0 of the new stream, and a replay starts
+  there. The closed stream refuses every command, and is kept.
+- A sequence 0 is written once. After `StateVersion` changes, streams already
+  brought forward replay the older stream each time: right, but slower.
+- `State` must read back from its own JSON: an unexported or `json:"-"` field is
+  refused at closing.
+
 ## A Go projection
 
 ```go

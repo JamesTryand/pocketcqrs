@@ -419,7 +419,11 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 	if d.keepsKnown() {
 		b.WriteString("\t// Known is every event field as folded, for the refuseWhen rules: a field\n")
 		b.WriteString("\t// no event has set is absent, which a typed zero value can't say.\n")
-		b.WriteString("\tKnown map[string]any `json:\"-\"`\n")
+		if continues, _ := d.continuations(); len(continues) > 0 {
+			b.WriteString("\tKnown map[string]any `json:\"known\"` // kept: this state is brought forward\n")
+		} else {
+			b.WriteString("\tKnown map[string]any `json:\"-\"`\n")
+		}
 	}
 	if d.endsForGood() {
 		b.WriteString("\tEnded  bool\n")
@@ -464,6 +468,26 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 	b.WriteString("\treturn &decider.Decider[State]{\n")
 	b.WriteString("\t\tInitialState: func() State { return State{} },\n")
 	fmt.Fprintf(&b, "\t\tCommands:     []string{%s},\n", quotedList(commandNames(d.Commands)))
+	continues, carries := d.continuations()
+	for _, m := range []struct {
+		field string
+		names map[string]string
+	}{{"Continues", continues}, {"CarriesTo", carries}} {
+		if len(m.names) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\t\t%s: map[string]string{", m.field)
+		for i, name := range sortedNames(m.names) {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%q: %q", name, m.names[name])
+		}
+		b.WriteString("},\n")
+	}
+	if len(continues) > 0 {
+		fmt.Fprintf(&b, "\t\tStateVersion: %q,\n", stateVersionMark)
+	}
 	if len(d.Hooks()) > 0 {
 		b.WriteString("\t\tDecide: func(cmd decider.Command, s State) (_ []events.NewEvent, refused error) {\n")
 		b.WriteString("\t\t\tdefer decider.CatchHookRefusal(&refused) // a hook refuses with decider.RefuseFromHook\n")
@@ -528,6 +552,7 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 	b.WriteString("\t\t\t}\n")
 	b.WriteString("\t\t},\n")
 
+	evolve := b.Len()
 	b.WriteString("\t\tEvolve: func(s State, ev events.Event) (State, error) {\n")
 	b.WriteString("\t\t\tswitch ev.Type {\n")
 	for _, name := range events {
@@ -575,10 +600,15 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 		b.WriteString(goRefusalHelpers)
 	}
 	b.WriteString(goUnsetHelpers)
+	src := b.String()
+	state := src[strings.Index(src, "type State struct {"):]
+	src = markStateVersion(src, state[:strings.Index(state, "\n}\n")], src[evolve:])
 	if hasPII {
-		d.writeProtectorGo(&b, fields, eventHasPII)
+		var p strings.Builder
+		d.writeProtectorGo(&p, fields, eventHasPII)
+		src += p.String()
 	}
-	return b.String()
+	return src
 }
 
 // writeProtectorGo emits the aggregate's decider.Protector (and Sealer):

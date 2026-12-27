@@ -149,14 +149,41 @@ func DryRunDecide(store *events.Store, spec *DeciderSpec, streamID string, cmd d
 	// command does, on a stream that continues another too
 	reg := decider.NewRegistry(store)
 	reg.RegisterUntyped(spec.Aggregate, spec.UntypedDecider())
-	decision, err := reg.Decide(context.Background(), candidateLoader{Store: store, spec: spec}, spec.Aggregate, streamID, cmd, meta)
+	return dryRunDecide(reg, candidateLoader{Store: store, spec: spec}, spec.Aggregate, streamID, cmd, meta)
+}
+
+// DryRunDecideOver is DryRunDecide over the SUPPLIED events instead of a
+// store's: a scenario's history, each event on the stream it names (see
+// decider.Given).
+func DryRunDecideOver(spec *DeciderSpec, history []events.Event, streamID string, cmd decider.Command, meta map[string]any) (*DecideDryRun, error) {
+	reg := decider.NewRegistry(nil)
+	reg.RegisterUntyped(spec.Aggregate, spec.UntypedDecider())
+	upcast := make([]events.Event, len(history))
+	for i, ev := range history {
+		var err error
+		if upcast[i], err = spec.upcast(ev); err != nil {
+			return nil, fmt.Errorf("dryrun: upcasting %s: %w", ev.Type, err)
+		}
+		if !contains(spec.Handles, ev.Type) {
+			return nil, fmt.Errorf("dryrun: stream %s contains %s which is not declared in //@handles", ev.AggregateID, ev.Type)
+		}
+	}
+	loader, err := decider.Given(context.Background(), reg, spec.Aggregate, upcast)
+	if err != nil {
+		return nil, fmt.Errorf("dryrun: %w", err)
+	}
+	return dryRunDecide(reg, loader, spec.Aggregate, streamID, cmd, meta)
+}
+
+func dryRunDecide(reg *decider.Registry, loader decider.StreamLoader, aggregate, streamID string, cmd decider.Command, meta map[string]any) (*DecideDryRun, error) {
+	decision, err := reg.Decide(context.Background(), loader, aggregate, streamID, cmd, meta)
 	switch {
 	case err == nil:
 	case decider.IsRejection(err), errors.Is(err, decider.ErrDecideFault):
 		// here, and ONLY here, a failure is the domain's answer
 		return &DecideDryRun{Rejected: true, Message: err.Error()}, nil
 	default:
-		return nil, fmt.Errorf("dryrun: %s/%s: %w", spec.Aggregate, streamID, err)
+		return nil, fmt.Errorf("dryrun: %s/%s: %w", aggregate, streamID, err)
 	}
 	out := &DecideDryRun{Produced: decision.Events}
 	for i := range out.Produced {

@@ -7,7 +7,7 @@
 // compares them with the scenarios, as it does for the JS dry run, so the
 // two checks can't disagree about what a scenario means.
 //
-// Deciders run through the registry's DecideWithMeta over the scenario's own
+// Deciders run through the registry's Decide over the scenario's own
 // events, nothing appended, personal data sealed and revealed by an
 // in-memory key service. Each view scenario gets its own PocketBase test app
 // with every read model's collection, so a projection writes rows as it
@@ -87,11 +87,6 @@ func answer(spec Spec, in wire.Input, keys kms.Client) wire.Output {
 	return out
 }
 
-// stream is a scenario's own events, as the registry loads a stream.
-type stream []events.Event
-
-func (s stream) LoadStream(context.Context, string, string) ([]events.Event, error) { return s, nil }
-
 func decide(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.Command) (res wire.CommandResult) {
 	res.ID = c.ID
 	// a hand hook's stand-in panics its marker: the answer is HAND, which
@@ -105,7 +100,12 @@ func decide(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.
 	for k, v := range c.Meta {
 		meta[k] = v
 	}
-	produced, _, err := reg.DecideWithMeta(ctx, stream(c.Given), c.Aggregate, c.Stream, c.Command, meta)
+	loader, err := decider.Given(ctx, reg, c.Aggregate, c.Given)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	decision, err := reg.Decide(ctx, loader, c.Aggregate, c.Stream, c.Command, meta)
 	if err != nil {
 		var rejection *decider.RejectionError
 		if errors.As(err, &rejection) {
@@ -115,7 +115,7 @@ func decide(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.
 		res.Error = err.Error()
 		return res
 	}
-	for _, e := range produced {
+	for _, e := range decision.Events {
 		data, err := reveal(ctx, keys, e.Data)
 		if err != nil {
 			res.Error = err.Error()

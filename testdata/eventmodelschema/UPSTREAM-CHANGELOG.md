@@ -3,7 +3,18 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
-## Unreleased — 6.5.0: questions, notes that record a decision, and a command for every matching row; coordinating document 0.5.0: notes
+## 6.6.0 — a stream continued by another, its state brought forward
+
+Additive: every 6.5.x document is a 6.6.0 document.
+
+- **`continues` on an event:** it opens its stream as the continuation of another of the same aggregate (a new year of an
+  account, say). It names the event's field holding that stream's id, for good.
+- **`carriesTo` on an event:** it closes its stream and brings its state forward into the one that continues it, which
+  starts from that state from then on. The closed stream refuses every command.
+- **`stream` on a scenario's given event:** the stream it was recorded on, when that is not the command's own.
+- Example: `schema/examples/brought-forward.json`.
+
+## 6.5.0 — questions, notes that record a decision, and a command for every matching row; coordinating document 0.5.0: notes
 
 Additive: every 6.4.x document is a 6.5.0 document, and every 0.4.0 coordinating document a 0.5.0 one.
 
@@ -27,6 +38,7 @@ Additive: every 6.4.x document is a 6.5.0 document, and every 0.4.0 coordinating
 - `schema/README.md` gives the coordinating document's version as 0.4.0 (it said 0.3.0; 6.4.2 was tagged with it).
   The root README's 4.2.0 history line says 0.1.0 again, as it was then (an earlier fix here wrongly changed it).
 
+- **`newId` on a command's field:** the id of something the command makes, so nobody is asked for it.
 - **`is: webName` and `is: notWebName`** in a condition (`refuseWhen`, an outcome's `when`): whether a text can be one part
   of a web address. It can when it has 1 to 63 characters, only `a` to `z`, `0` to `9` and `-`, and neither starts nor ends
   with `-`. A field that is not set is neither. The field is text, and never personal data. Example:

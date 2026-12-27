@@ -293,6 +293,17 @@ creates the row again. Each must also be in `builtFromEventIds`, or the import
 is refused: a removal the projection never receives would leave the row, and
 any access it grants, behind.
 
+### A stream continued by another
+
+An event's `continues` and `carriesTo` (schema 6.6.0) generate the decider's own
+(`docs/reference/directives.md`, `//@continues`). The field each names must be a
+single string, not personal data, on the event and on the command recording it. A
+command that continues a stream records nothing else.
+
+In a command scenario, a given event's `stream` is the stream it was recorded on,
+when that is not the command's. A given event that closes its stream brings its
+state forward as its command would have.
+
 ### Untagged aggregates are refused, not guessed
 
 `aggregate` is optional in the schema, and real documents leave boundary

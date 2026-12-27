@@ -185,7 +185,7 @@ func (r *Registry) opening(ctx context.Context, loader StreamLoader, d erased, a
 		return nil, refuse("%s", AlreadyExistsMessage(aggregate))
 	}
 	if previous == "" || previous == id {
-		return nil, refuse("a new %s must name the one it continues", aggregate)
+		return nil, refuse("a new %s must name the one it continues", AggregateWords(aggregate))
 	}
 	before, err := LoadReplay(ctx, loader, aggregate, previous, d.stateVersion)
 	if err != nil {
@@ -209,7 +209,7 @@ func checkOpened(ctx context.Context, loader StreamLoader, aggregate string, rep
 		return &LoadError{Err: err}
 	}
 	if other != "" {
-		return refuse("%s %q is already continued by %q", aggregate, rep.Continues, other)
+		return refuse("%s %q is already continued by %q", AggregateWords(aggregate), rep.Continues, other)
 	}
 	return nil
 }
@@ -236,10 +236,10 @@ func (r *Registry) carry(ctx context.Context, loader StreamLoader, d erased, agg
 	last := &evs[len(evs)-1]
 	to := payloadString(last.Data, field)
 	if to == "" {
-		return nil, refuse("a closed %s must name the one that continues it", aggregate)
+		return nil, refuse("a closed %s must name the one that continues it", AggregateWords(aggregate))
 	}
 	if rep.Continues != "" && !rep.Forwarded {
-		return nil, refuse("%s %q cannot be closed before the one it continues, %q", aggregate, id, rep.Continues)
+		return nil, refuse("%s %q cannot be closed before the one it continues, %q", AggregateWords(aggregate), id, rep.Continues)
 	}
 	next, err := loader.LoadStream(ctx, aggregate, to)
 	if err != nil {
@@ -247,7 +247,7 @@ func (r *Registry) carry(ctx context.Context, loader StreamLoader, d erased, agg
 	}
 	if len(next) == 0 || events.IsCarriedState(next[0]) ||
 		events.MetadataString(next[0].Metadata, events.ContinuesField) != id {
-		return nil, refuse("%s %q does not continue %q", aggregate, to, id)
+		return nil, refuse("%s %q does not continue %q", AggregateWords(aggregate), to, id)
 	}
 	if d.stateVersion == "" {
 		return nil, Fault(fmt.Errorf("decider: %s has no StateVersion, so its state cannot be brought forward", aggregate))

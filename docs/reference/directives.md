@@ -336,6 +336,38 @@ than merged.
 The scaffolder and the schema importer emit it automatically — the model knows
 which command produces which events, so it says so.
 
+## `//@continues <Command> <field>`
+
+The command opens a stream that continues another of the same aggregate (a new
+year of an account). `<field>` is the payload's field holding that stream's id.
+The command is decided on the other stream's state, so its rules still hold; its
+own stream must be new, and a stream is continued once. The first event it
+returns is marked with the stream it continues, for good.
+
+```js
+//@continues OpenYear previousId
+//@carriesTo YearClosed nextId
+//@stateVersion 1
+```
+
+## `//@carriesTo <EventType> <field>`
+
+The event closes its stream, and brings its state forward into the one that
+continues it; `<field>` is the event's field holding that stream's id. It must be
+the last event its command returns. The state is kept at sequence 0 of the
+continuing stream, where nothing else can write, and a replay starts there. The
+closed stream refuses every command.
+
+The state must be plain JSON: what `JSON.stringify` drops is refused at closing.
+
+## `//@stateVersion <version>`
+
+The version of the state `initialState` and `evolve` make. A state brought forward
+under another version is not read: the older stream is replayed instead, which is
+slower and gives the same answer. Change it whenever either function changes.
+Without it, the version is a hash of the whole file, so any edit counts as a
+change. `schema import` writes a hash of just those two functions.
+
 ## `//@authorize <Command> <policy JSON>`
 
 Optional, decider files only. Says who may send `<Command>`; the stock server

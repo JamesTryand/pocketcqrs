@@ -1,7 +1,6 @@
 package emschema
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -198,24 +197,18 @@ func (v *verifier) decide(id, aggregate, stream string, own []EventRef, cmd deci
 	if !ok {
 		return nil, "", true
 	}
-	store, err := v.fixtureStore(id, aggregate, stream, own)
-	if err != nil {
-		return nil, err.Error(), false
-	}
-	defer store.Close()
 	spec, err := functions.LoadDeciderSourceWithHand(functions.NewGojaRuntime(nil), aggregate+".js", file.Source, v.handStandIns[aggregate])
 	if err != nil {
 		return nil, "the " + v.which() + " decider did not load: " + err.Error(), false
 	}
-	run, err := functions.DryRunDecide(store, spec, stream, cmd, meta)
+	run, err := functions.DryRunDecideOver(spec, v.givenEvents(aggregate, stream, own), stream, cmd, meta)
 	if err != nil {
 		return nil, "the dry run could not be answered: " + err.Error(), false
 	}
 	return run, "", false
 }
 
-// givenEvents is a command scenario's own events as its stream holds them
-// (fixtureStore's, without the store).
+// givenEvents is a command scenario's own events, each on its stream.
 func (v *verifier) givenEvents(aggregate, stream string, own []EventRef) []events.Event {
 	out := make([]events.Event, 0, len(own))
 	for i, g := range own {
@@ -223,9 +216,16 @@ func (v *verifier) givenEvents(aggregate, stream string, own []EventRef) []event
 		if len(data) == 0 {
 			data = json.RawMessage(`{}`)
 		}
-		out = append(out, events.Event{Position: int64(i + 1), ID: fmt.Sprintf("given-%d", i+1), Aggregate: aggregate,
+		ev := events.Event{Position: int64(i + 1), ID: fmt.Sprintf("given-%d", i+1), Aggregate: aggregate,
 			AggregateID: stream, Sequence: int64(i + 1), Type: v.eventType(g.EventID), Data: data, Version: 1,
-			Created: "1970-01-01 00:00:00.000Z"})
+			Created: "1970-01-01 00:00:00.000Z"}
+		if g.Stream != "" {
+			ev.AggregateID = g.Stream
+		}
+		if field := v.doc.Events[g.EventID].Continues; field != "" {
+			ev.Metadata, _ = json.Marshal(map[string]string{events.ContinuesField: stringField(data, field)})
+		}
+		out = append(out, ev)
 	}
 	return out
 }
@@ -378,6 +378,28 @@ func stringField(raw json.RawMessage, field string) string {
 	}
 	s, _ := data[field].(string)
 	return s
+}
+
+// namedStream is the command's own stream in a scenario whose given events
+// say which streams they are on (schema 6.6.0 eventRef.stream): the id the
+// command carries, or else the one its own events do. ok is false when no
+// given event names a stream: any id does then.
+func (v *verifier) namedStream(ref CommandRef, given []EventRef) (string, bool) {
+	var own []EventRef
+	for _, g := range given {
+		if g.Stream == "" {
+			own = append(own, g)
+		}
+	}
+	if len(own) == len(given) {
+		return "", false
+	}
+	for _, f := range v.doc.Commands[ref.CommandID].Fields {
+		if id := stringField(ref.Data, f.Name); f.IDAttribute && id != "" {
+			return id, true
+		}
+	}
+	return v.streamID(own), true
 }
 
 // streamID picks the aggregate id a scenario runs against.
@@ -544,6 +566,9 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 			return
 		}
 		stream = target
+	}
+	if named, ok := v.namedStream(ref, sc.Given); ok {
+		stream = named
 	}
 	if sc.stream != "" {
 		stream = sc.stream
@@ -1399,31 +1424,6 @@ func parseFilterDate(v any) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return t, true
-}
-
-// fixtureStore builds a scratch event store holding the scenario's `given`.
-func (v *verifier) fixtureStore(id, aggregate, stream string, given []EventRef) (*events.Store, error) {
-	path := filepath.Join(v.dir, scaffold.SanitizeName(id)+".db")
-	store, err := events.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("opening a scratch store: %w", err)
-	}
-	if len(given) == 0 {
-		return store, nil
-	}
-	batch := make([]events.NewEvent, 0, len(given))
-	for _, g := range given {
-		data := g.Data
-		if len(data) == 0 {
-			data = json.RawMessage(`{}`)
-		}
-		batch = append(batch, events.NewEvent{Type: v.eventType(g.EventID), Data: data})
-	}
-	if _, err := store.Append(context.Background(), aggregate, stream, 0, batch); err != nil {
-		store.Close()
-		return nil, fmt.Errorf("seeding the scenario fixture: %w", err)
-	}
-	return store, nil
 }
 
 // splitGiven separates a scenario's history into the events this aggregate

@@ -136,6 +136,10 @@ type Event struct {
 	// later create-shaped command on the same stream is legal again (an
 	// assign/unassign/reassign lifecycle).
 	EndsStream bool `json:"endsStream,omitempty"`
+	// Continues and CarriesTo name the field holding another stream's id
+	// (decider.Decider.Continues and CarriesTo).
+	Continues string `json:"continues,omitempty"`
+	CarriesTo string `json:"carriesTo,omitempty"`
 }
 
 // Field is one payload/schema field.
@@ -857,6 +861,16 @@ func (d Domain) decider() string {
 		}
 		fmt.Fprintf(&b, "//@produces %s %s\n", c.Name, strings.Join(names, " "))
 	}
+	continues, carries := d.continuations()
+	for _, c := range sortedNames(continues) {
+		fmt.Fprintf(&b, "//@continues %s %s\n", c, continues[c])
+	}
+	for _, e := range sortedNames(carries) {
+		fmt.Fprintf(&b, "//@carriesTo %s %s\n", e, carries[e])
+	}
+	if len(continues) > 0 {
+		fmt.Fprintf(&b, "//@stateVersion %s\n", stateVersionMark)
+	}
 	// //@authorize carries who may send a command into the running server,
 	// which enforces it at its gateway; a command the model declares
 	// nothing for gets no line and is checked as before (not at all)
@@ -891,6 +905,7 @@ func (d Domain) decider() string {
 	if d.hasRefusals() {
 		b.WriteString(jsRefusalHelpers)
 	}
+	decide := b.Len()
 	b.WriteString("function decide(command, state) {\n")
 	b.WriteString("  switch (command.name) {\n")
 	for _, c := range d.Commands {
@@ -932,6 +947,7 @@ func (d Domain) decider() string {
 	b.WriteString("      throw new Error('unknown command: ' + command.name);\n")
 	b.WriteString("  }\n}\n\n")
 
+	evolve := b.Len()
 	b.WriteString("// Evolve folds an event into state. It must never throw and never\n")
 	b.WriteString("// reject: it replays history, including events written by code older\n")
 	b.WriteString("// than this file.\n")
@@ -956,7 +972,8 @@ func (d Domain) decider() string {
 	}
 	b.WriteString("    default:\n      return state;\n")
 	b.WriteString("  }\n}\n")
-	return b.String()
+	src := b.String()
+	return markStateVersion(src, src[strings.Index(src[:decide], "function initialState"):decide], src[evolve:])
 }
 
 // projection is the JS projection for rm. With a rowKeyField (schema

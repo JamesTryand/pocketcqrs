@@ -67,6 +67,13 @@ func customer() *decider.Decider[customerState] {
 					return nil, err
 				}
 				return []events.NewEvent{{Type: "Registered", Payload: &registered{in.CustomerID, in.Email}}}, nil
+			case "OpenNext":
+				return []events.NewEvent{{Type: "NextOpened", Data: cmd.Payload}}, nil
+			case "CloseThis": // reads stored pii, so decides on a revealed state
+				if _, err := s.Email.Get(); err != nil {
+					return nil, err
+				}
+				return []events.NewEvent{{Type: "ThisClosed", Data: cmd.Payload}}, nil
 			case "Reconfirm": // copies stored pii forward, never reads it
 				return []events.NewEvent{{Type: "Registered", Payload: &registered{s.CustomerID, s.Email}}}, nil
 			case "CheckDomain": // reads stored pii
@@ -81,7 +88,13 @@ func customer() *decider.Decider[customerState] {
 			}
 			return nil, errors.New("unknown command: " + cmd.Name)
 		},
+		StateVersion: "1",
+		Continues:    map[string]string{"OpenNext": "previousId"},
+		CarriesTo:    map[string]string{"ThisClosed": "nextId"},
 		Evolve: func(s customerState, ev events.Event) (customerState, error) {
+			if ev.Type != "Registered" {
+				return s, nil
+			}
 			var p registered
 			if err := json.Unmarshal(ev.Data, &p); err != nil {
 				return s, err
@@ -386,5 +399,38 @@ func TestBatchingQueueNeverHoldsPlaintext(t *testing.T) {
 	}
 	if strings.Contains(string(out.Events[0].Data), "alice") {
 		t.Fatal("nor the log")
+	}
+}
+
+// A state brought forward holds personal data as the events do: sealed, even
+// when the command that closed the stream had read it. The next stream reads it
+// as it would have from the event.
+func TestAStateBroughtForwardKeepsPersonalDataSealed(t *testing.T) {
+	f := setup(t, true)
+	ctx := context.Background()
+	send := func(id, name, payload string) error {
+		_, err := f.reg.Handle(ctx, "customer", id, decider.Command{Name: name, Payload: json.RawMessage(payload)})
+		return err
+	}
+	for _, c := range [][3]string{
+		{"a", "Register", `{"customerId":"c1","email":"jo@example.com"}`},
+		{"b", "OpenNext", `{"previousId":"a"}`},
+		{"a", "CloseThis", `{"nextId":"b"}`},
+		{"b", "CheckDomain", `{}`},
+	} {
+		if err := send(c[0], c[1], c[2]); err != nil {
+			t.Fatalf("%s: %v", c[1], err)
+		}
+	}
+	stream, err := f.store.LoadStream(ctx, "customer", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !events.IsCarriedState(stream[0]) {
+		t.Fatalf("no state was brought forward: %+v", stream)
+	}
+	data := string(stream[0].Data)
+	if strings.Contains(data, "jo@") || !strings.Contains(data, `"$pii"`) {
+		t.Fatalf("the state holds %s", data)
 	}
 }

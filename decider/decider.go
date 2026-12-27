@@ -434,7 +434,7 @@ func (r *Registry) Decide(ctx context.Context, loader StreamLoader, aggregate, i
 		return none, &LoadError{Err: err}
 	}
 	if rep.ClosedInto != "" {
-		return none, refuse("%s %q is closed: %q continues it", aggregate, id, rep.ClosedInto)
+		return none, refuse("%s %q is closed: %q continues it", AggregateWords(aggregate), id, rep.ClosedInto)
 	}
 	field, opens := d.continues[cmd.Name]
 	if opens {

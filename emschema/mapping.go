@@ -294,7 +294,7 @@ func (m *mapper) mapStateChange(s Slice) {
 	requiresExisting := !hasCreate
 	d := m.domain(agg)
 	c := m.command(agg, s.CommandID, cmd, s.EventIDs, once, requiresExisting)
-	c.CanBeginAgain = once && m.hasBeginAgainEvidence(s, agg)
+	c.CanBeginAgain = c.Once && m.hasBeginAgainEvidence(s, agg)
 	c.Outcomes = m.mapOutcomes(s, s.EventIDs, c.Events)
 	d.Commands = append(d.Commands, c)
 }
@@ -678,7 +678,14 @@ func (m *mapper) command(agg, id string, c Command, eventIDs []string, once, req
 	for _, evID := range eventIDs {
 		ev := m.doc.Events[evID]
 		m.eventAggregate[evID] = agg
-		e := scaffold.Event{Name: m.eventType(evID), EndsStream: ev.EndsStream}
+		e := scaffold.Event{Name: m.eventType(evID), EndsStream: ev.EndsStream,
+			Continues: scaffold.SanitizeName(ev.Continues), CarriesTo: scaffold.SanitizeName(ev.CarriesTo)}
+		m.checkContinuation(id, c, evID, ev, eventIDs)
+		if ev.Continues != "" {
+			// decided on the stream it continues, which must be there; that its
+			// own is not is the registry's to check
+			out.Once, out.RequiresExisting = false, true
+		}
 		if len(ev.Fields) > 0 {
 			e.Fields = m.fields("event "+evID, ev.Fields)
 		} else {
@@ -692,6 +699,37 @@ func (m *mapper) command(agg, id string, c Command, eventIDs []string, once, req
 		out.Events = append(out.Events, e)
 	}
 	return out
+}
+
+// checkContinuation refuses an event that continues a stream or carries one
+// forward (schema 6.6.0) where the runtime could not do it: the other
+// stream's id must be a text field of the event and of the command.
+func (m *mapper) checkContinuation(cmdID string, c Command, evID string, ev Event, eventIDs []string) {
+	word, field := "continues", ev.Continues
+	if ev.CarriesTo != "" {
+		word, field = "carriesTo", ev.CarriesTo
+	}
+	if field == "" {
+		return
+	}
+	for what, fields := range map[string][]Field{"event " + evID: ev.Fields, "command " + cmdID: c.Fields} {
+		f, ok := docField(fields, field)
+		if !ok || f.Type != "string" || cardinality(f) == "list" || f.PII {
+			m.rep.errorf("event %q %s the stream its %q names, so %s must have it as one string field, not personal data",
+				evID, word, field, what)
+		}
+	}
+	if ev.Continues != "" && len(eventIDs) > 1 {
+		m.rep.errorf("command %q opens a stream that continues another (%q), so it can record nothing else", cmdID, evID)
+	}
+	if ev.CarriesTo != "" {
+		for _, other := range m.doc.Events {
+			if other.Continues != "" && other.Aggregate == ev.Aggregate {
+				return
+			}
+		}
+		m.rep.errorf("event %q carries its state to another stream, but no event of %q continues one", evID, ev.Aggregate)
+	}
 }
 
 func (m *mapper) fields(owner string, in []Field) []scaffold.Field {

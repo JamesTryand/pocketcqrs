@@ -3,6 +3,29 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased — a stream continued by another, its state brought forward (schema 6.6.0)
+
+### Added
+
+- **A stream may continue another, and bring its state forward (schema 6.6.0 `continues`, `carriesTo`), JS and Go.** The
+  first event of a new stream (a year, say) names the one it continues. A decision on it replays both, until the older
+  stream is closed: its state is then kept at **sequence 0** of the new one, and a replay starts there. The closed stream
+  refuses every command.
+  - Only the closing command writes a sequence 0, in the same transaction as its event. It is no event: no projection,
+    reactor, poll or catalog sees it. `LoadStream` returns it first (`events.IsCarriedState`).
+  - It carries the version of the rules that made it. Under any other version it is ignored and the older stream is
+    replayed instead: the same answer, slower.
+  - Personal data in it stays sealed as it is in the events.
+  - JS: `//@continues`, `//@carriesTo`, `//@stateVersion`. Go: `decider.Decider`'s `Continues`, `CarriesTo`, `StateVersion`.
+    `schema import` writes them.
+  - `schema verify` runs scenarios over both streams (`stream` on a given event).
+- **`decider.Registry.Decide`** returns a `Decision`, appended with `events.Store.AppendDecided`. `DecideWithMeta` still works for
+  every decision that needs neither, and refuses the ones that do.
+
+### Changed
+
+- **The event store gains an index** on the stream an event continues, made at start (store version 6).
+
 ## v0.43.0 — questions, a command for every matching row, and two likely mistakes named (schema 6.5.0)
 
 ### Fixed

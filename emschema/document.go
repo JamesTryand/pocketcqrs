@@ -140,6 +140,11 @@ type Event struct {
 	// false instead of true, so a later create-shaped command on the same
 	// stream is legal again. Added in schema 2.2.0.
 	EndsStream bool `json:"endsStream,omitempty"`
+	// Continues and CarriesTo (schema 6.6.0) name the field holding another
+	// stream's id: the one this event's stream continues, and the one its
+	// closing brings the state forward into (decider.Decider's fields).
+	Continues string `json:"continues,omitempty"`
+	CarriesTo string `json:"carriesTo,omitempty"`
 	// Public (schema 4.2.0) marks the event part of its system's public
 	// contract, at a version: what a coordinating document's edge may use.
 	// Read so a document carrying it imports (the importer refuses keys it
@@ -684,8 +689,11 @@ type Scenario struct {
 
 // EventRef names an event and optionally carries example data.
 type EventRef struct {
-	EventID string          `json:"eventId"`
-	Data    json.RawMessage `json:"data,omitempty"`
+	EventID string `json:"eventId"`
+	// Stream (schema 6.6.0) is the stream a command scenario's given event
+	// was recorded on, "" for the command's own.
+	Stream string          `json:"stream,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty"`
 }
 
 // CommandRef names a command and optionally carries example data.
