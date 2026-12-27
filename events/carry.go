@@ -94,12 +94,13 @@ func (s *Store) ContinuedBy(ctx context.Context, aggregate, aggregateID string) 
 	return continuedBy(ctx, s.db, aggregate, aggregateID)
 }
 
+// continuedBySQL is written to use idx_events_continues.
+const continuedBySQL = `SELECT aggregate_id FROM events
+	WHERE aggregate = ? AND json_extract(metadata, '$.continues') = ?`
+
 func continuedBy(ctx context.Context, q queryRower, aggregate, aggregateID string) (string, error) {
 	var id string
-	err := q.QueryRowContext(ctx,
-		`SELECT aggregate_id FROM events
-		 WHERE aggregate = ? AND json_extract(metadata, '$.continues') = ?`,
-		aggregate, aggregateID).Scan(&id)
+	err := q.QueryRowContext(ctx, continuedBySQL, aggregate, aggregateID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

@@ -586,6 +586,7 @@ Round-tripping is a **loss measurement**, not a fidelity promise.
 | which events a command produces | ✅ **with `//@produces`**, otherwise widened to the whole aggregate |
 | read models and their source events | ✅ |
 | automation wiring | ✅ via `//@dispatches` and `//@target` (a reactor without `//@target` is left out) |
+| `endsStream`, `continues`, `carriesTo` on an event | ❌ not exported yet |
 | field names and types | ⚠️ lossy both ways (ten types onto five) |
 | element ids and display names | ⚠️ mechanically derived |
 | swimlanes, screens, status | ❌ synthesized on the way out |

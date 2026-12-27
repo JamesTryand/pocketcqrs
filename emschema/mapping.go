@@ -681,7 +681,7 @@ func (m *mapper) command(agg, id string, c Command, eventIDs []string, once, req
 		m.eventAggregate[evID] = agg
 		e := scaffold.Event{Name: m.eventType(evID), EndsStream: ev.EndsStream,
 			Continues: scaffold.SanitizeName(ev.Continues), CarriesTo: scaffold.SanitizeName(ev.CarriesTo)}
-		m.checkContinuation(id, c, evID, ev, eventIDs)
+		m.checkContinuation(agg, id, c, evID, ev, eventIDs)
 		if ev.Continues != "" {
 			// decided on the stream it continues, which must be there; that its
 			// own is not is the registry's to check
@@ -727,7 +727,7 @@ func (m *mapper) checkScenarioStreams() {
 // checkContinuation refuses an event that continues a stream or carries one
 // forward (schema 6.6.0) where the runtime could not do it: the other
 // stream's id must be a text field of the event and of the command.
-func (m *mapper) checkContinuation(cmdID string, c Command, evID string, ev Event, eventIDs []string) {
+func (m *mapper) checkContinuation(agg, cmdID string, c Command, evID string, ev Event, eventIDs []string) {
 	word, field := "continues", ev.Continues
 	if ev.CarriesTo != "" {
 		word, field = "carriesTo", ev.CarriesTo
@@ -746,12 +746,12 @@ func (m *mapper) checkContinuation(cmdID string, c Command, evID string, ev Even
 		m.rep.errorf("command %q opens a stream that continues another (%q), so it can record nothing else", cmdID, evID)
 	}
 	if ev.CarriesTo != "" {
-		for _, other := range m.doc.Events {
-			if other.Continues != "" && other.Aggregate == ev.Aggregate {
+		for id, other := range m.doc.Events {
+			if other.Continues != "" && m.eventOwners[id] == agg {
 				return
 			}
 		}
-		m.rep.errorf("event %q carries its state to another stream, but no event of %q continues one", evID, ev.Aggregate)
+		m.rep.errorf("event %q carries its state to another stream, but no event of %q continues one", evID, agg)
 	}
 }
 
