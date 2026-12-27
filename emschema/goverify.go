@@ -40,6 +40,8 @@ type goRun struct {
 	// failed is the harness not running at all (a build error, say): every
 	// scenario reports it.
 	failed string
+	// pii is wire.Command.PII, by aggregate.
+	pii map[string]map[string]map[string]string
 }
 
 func (g *goRun) decide(id, aggregate, stream string, given []events.Event, cmd decider.Command, meta map[string]any) (*functions.DecideDryRun, string, bool) {
@@ -47,7 +49,7 @@ func (g *goRun) decide(id, aggregate, stream string, given []events.Event, cmd d
 		return nil, "", true
 	}
 	if g.collecting {
-		g.in.Commands = append(g.in.Commands, wire.Command{ID: id, Aggregate: aggregate, Stream: stream, Given: given, Command: cmd, Meta: meta})
+		g.in.Commands = append(g.in.Commands, wire.Command{ID: id, Aggregate: aggregate, Stream: stream, Given: given, Command: cmd, Meta: meta, PII: g.pii[aggregate]})
 		return &functions.DecideDryRun{}, "", false
 	}
 	if g.failed != "" {
@@ -65,6 +67,29 @@ func (g *goRun) decide(id, aggregate, stream string, given []events.Event, cmd d
 		run.Produced = append(run.Produced, events.NewEvent{Type: p.Type, Data: p.Data})
 	}
 	return run, "", false
+}
+
+// carriedPII is wire.Command.PII for every aggregate whose streams continue
+// each other.
+func (v *verifier) carriedPII() map[string]map[string]map[string]string {
+	out := map[string]map[string]map[string]string{}
+	for id, ev := range v.doc.Events {
+		if ev.Continues != "" {
+			out[v.eventAggregate[v.eventType(id)]] = map[string]map[string]string{}
+		}
+	}
+	for id, ev := range v.doc.Events {
+		types, ok := out[v.eventAggregate[v.eventType(id)]]
+		for _, f := range ev.Fields {
+			if ok && f.PII {
+				if types[v.eventType(id)] == nil {
+					types[v.eventType(id)] = map[string]string{}
+				}
+				types[v.eventType(id)][scaffold.SanitizeName(f.Name)] = scaffold.SanitizeName(f.PIISubject)
+			}
+		}
+	}
+	return out
 }
 
 func (g *goRun) project(id, collection string, fixture []events.Event) (map[string]map[string]any, string, bool) {

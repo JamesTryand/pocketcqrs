@@ -100,7 +100,7 @@ func decide(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.
 	for k, v := range c.Meta {
 		meta[k] = v
 	}
-	loader, err := decider.Given(ctx, reg, c.Aggregate, c.Given)
+	loader, err := given(ctx, reg, keys, c)
 	if err != nil {
 		res.Error = err.Error()
 		return res
@@ -124,6 +124,47 @@ func decide(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.
 		res.Produced = append(res.Produced, wire.Produced{Type: e.Type, Data: data})
 	}
 	return res
+}
+
+func given(ctx context.Context, reg *decider.Registry, keys kms.Client, c wire.Command) (decider.StreamLoader, error) {
+	history := make([]events.Event, len(c.Given))
+	for i, ev := range c.Given {
+		data, err := seal(ctx, keys, ev.Data, c.PII[ev.Type])
+		if err != nil {
+			return nil, fmt.Errorf("the given %s: %w", ev.Type, err)
+		}
+		ev.Data = data
+		history[i] = ev
+	}
+	return decider.Given(ctx, reg, c.Aggregate, history)
+}
+
+// seal encrypts data's personal fields as they would have been stored.
+func seal(ctx context.Context, keys kms.Client, data json.RawMessage, fields map[string]string) (json.RawMessage, error) {
+	if len(fields) == 0 {
+		return data, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return nil, err
+	}
+	for field, subjectField := range fields {
+		if raw := obj[field]; len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var subject string
+		if err := json.Unmarshal(obj[subjectField], &subject); err != nil {
+			return nil, fmt.Errorf("%s has no %s, the person it is about", field, subjectField)
+		}
+		sealed, err := pii.NewFresh(obj[field]).Encrypt(ctx, keys, subject, nil)
+		if err != nil {
+			return nil, err
+		}
+		if obj[field], err = json.Marshal(sealed); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(obj)
 }
 
 func reaction(spec Spec, r wire.Reaction) (res wire.ReactionResult) {

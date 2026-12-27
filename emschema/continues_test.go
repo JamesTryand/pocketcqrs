@@ -25,6 +25,32 @@ func TestGoVerifyBroughtForward(t *testing.T) {
 	}
 }
 
+// The same scenarios with personal data in the state that is brought forward.
+func TestBroughtForwardWithPersonalData(t *testing.T) {
+	raw, err := os.ReadFile(fixture(t, "examples/brought-forward.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limit = `{
+          "name": "limit",
+          "type": "integer"
+        }`
+	src := strings.Replace(string(raw), limit, limit+`, {"name": "email", "type": "string", "pii": true, "piiSubject": "ownerId"}`, 1)
+	open := strings.Index(src, `"open-record": {`)
+	src = src[:open] + strings.Replace(src[open:], limit, limit+`, {"name": "email", "type": "string", "pii": true, "piiSubject": "ownerId"}`, 1)
+	src = strings.ReplaceAll(src, `"ownerId": "jo",`, `"ownerId": "jo", "email": "jo@example.com",`)
+	path := t.TempDir() + "/doc.json"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, mapped := loadMapped(t, path)
+	for id, r := range goVerify(t, doc, mapped, "") {
+		if !r.Passed {
+			t.Errorf("%s: %s", id, r.Detail)
+		}
+	}
+}
+
 // mapChanged maps the example with one text replaced.
 func mapChanged(t *testing.T, from, to string) (*Mapped, error) {
 	t.Helper()
@@ -51,6 +77,7 @@ func TestAContinuationMustNameAFieldBothCarry(t *testing.T) {
 		{`"continues": "previousId"`, `"continues": "nowhere"`, "must have it as one string field"},
 		{`"carriesTo": "nextId"`, `"carriesTo": "nowhere"`, "must have it as one string field"},
 		{`"continues": "previousId",`, "", "no event of \"memberRecord\" continues one"},
+		{`"eventId": "books-borrowed"`, `"eventId": "books-borrowed", "stream": "x"`, "command scenario only"},
 	} {
 		if _, err := mapChanged(t, c.from, c.to); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want it to say %q", c.to, err, c.want)

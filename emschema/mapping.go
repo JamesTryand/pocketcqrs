@@ -148,6 +148,7 @@ func (m *mapper) mapSlices() {
 	m.eventAggregate = map[string]string{}
 	m.eventOwners = m.buildEventOwners()
 	m.eventEndsStream = m.buildEventEndsStream()
+	m.checkScenarioStreams()
 	// stateChange slices first, then automations: mapAutomation resolves a
 	// reactor's source aggregate from the incrementally-built eventAggregate
 	// map, and its trigger events are produced by stateChange slices, so
@@ -699,6 +700,28 @@ func (m *mapper) command(agg, id string, c Command, eventIDs []string, once, req
 		out.Events = append(out.Events, e)
 	}
 	return out
+}
+
+// checkScenarioStreams refuses a given event's stream (schema 6.6.0) anywhere
+// but in a command scenario: it would be ignored.
+func (m *mapper) checkScenarioStreams() {
+	for _, s := range m.doc.Slices {
+		for _, sc := range s.Scenarios {
+			misplaced := sc.Given
+			if sc.Kind == KindStateChange || sc.Kind == KindError {
+				misplaced = nil
+				if then, err := sc.EventsThen(); err == nil && sc.Kind == KindStateChange {
+					misplaced = then.Events
+				}
+			}
+			for _, g := range misplaced {
+				if g.Stream != "" {
+					m.rep.errorf("scenario %q: stream is for a given event of a command scenario only", sc.ID)
+					break
+				}
+			}
+		}
+	}
 }
 
 // checkContinuation refuses an event that continues a stream or carries one
@@ -1326,7 +1349,7 @@ func ReadModelCollectionName(name, id string) string {
 func (m *mapper) scenarioNetExists(sc Scenario, agg string) bool {
 	exists := false
 	for _, g := range sc.Given {
-		if m.eventOwners[g.EventID] != agg {
+		if m.eventOwners[g.EventID] != agg || g.Stream != "" { // another aggregate's, or on another stream
 			continue
 		}
 		exists = !m.eventEndsStream[g.EventID]

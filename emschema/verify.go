@@ -167,6 +167,7 @@ func (v *verifier) verifyGo(mapped *Mapped, opts VerifyOptions) ([]ScenarioResul
 	v.host = opts.Host
 	v.goRun = &goRun{collecting: true, views: map[string]*wire.View{}, packages: packages, projections: projections, reactors: reactors}
 	v.goRun.in.Collections = goCollections(mapped)
+	v.goRun.pii = v.carriedPII()
 	for _, s := range v.doc.Slices {
 		for _, sc := range s.Scenarios {
 			v.run(s, sc)

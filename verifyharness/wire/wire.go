@@ -38,12 +38,16 @@ type Reaction struct {
 // Command is one command scenario's decide: its stream's events folded,
 // then the command decided, nothing appended.
 type Command struct {
-	ID        string          `json:"id"`
-	Aggregate string          `json:"aggregate"`
-	Stream    string          `json:"stream"`
-	Given     []events.Event  `json:"given"`
-	Command   decider.Command `json:"command"`
-	Meta      map[string]any  `json:"meta"`
+	ID        string         `json:"id"`
+	Aggregate string         `json:"aggregate"`
+	Stream    string         `json:"stream"`
+	Given     []events.Event `json:"given"`
+	// PII names each given event type's personal data, field to subject
+	// field, for the harness to encrypt first. Set only for an aggregate
+	// whose streams continue each other: a state brought forward is stored.
+	PII     map[string]map[string]string `json:"pii,omitempty"`
+	Command decider.Command              `json:"command"`
+	Meta    map[string]any               `json:"meta"`
 }
 
 // View is one view scenario's projection runs, each over its own fixture
