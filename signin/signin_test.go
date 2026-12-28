@@ -37,6 +37,8 @@ type server struct {
 	rsa    *rsa.PrivateKey
 	ec     *ecdsa.PrivateKey
 	keys   atomic.Value // []map[string]any
+	keysAt atomic.Value // where the description says they are; its own place when unset
+	hang   atomic.Pointer[chan struct{}]
 	asked  atomic.Int32 // times the keys were read
 	down   atomic.Bool
 }
@@ -65,9 +67,18 @@ func newServer(t *testing.T) *server {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
+		if c := s.hang.Load(); c != nil {
+			<-*c
+		}
 		switch r.URL.Path {
 		case "/app/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": s.issuer, "jwks_uri": s.URL + "/app/jwks/"})
+			at, ok := s.keysAt.Load().(string)
+			if !ok {
+				at = s.URL + "/app/jwks/"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": s.issuer, "jwks_uri": at})
+		case "/moved":
+			http.Redirect(w, r, "/app/jwks/", http.StatusFound)
 		case "/app/jwks/":
 			s.asked.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"keys": s.keys.Load()})
@@ -169,7 +180,8 @@ func TestTokensThatAreRefused(t *testing.T) {
 	}{
 		"for another application":              {with("aud", "somebody-elses-app"), ErrInvalid},
 		"for no application":                   {with("aud", nil), ErrInvalid},
-		"run out":                              {with("exp", time.Now().Add(-time.Minute).Unix()), ErrInvalid},
+		"run out":                              {with("exp", time.Now().Add(-leeway-5*time.Second).Unix()), ErrInvalid},
+		"the notice of a sign-out":             {with("events", map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}), ErrInvalid},
 		"without an end":                       {with("exp", nil), ErrInvalid},
 		"not valid yet":                        {with("nbf", time.Now().Add(time.Hour).Unix()), ErrInvalid},
 		"naming nobody":                        {with("sub", nil), ErrInvalid},
@@ -274,6 +286,12 @@ func TestAWithdrawnKeyStopsCountingWithinTheHour(t *testing.T) {
 	}
 	s.keys.Store([]map[string]any{rsaJWK("two", next)})
 	now = now.Add(keysFresh + time.Second)
+	// this call sets the reading off, and does not wait for it
+	if _, _, err := v.Verify(context.Background(), s.token(t, nil)); err != nil {
+		t.Fatal(err)
+	}
+	v.keys.reading.Lock()
+	v.keys.reading.Unlock()
 	if _, _, err := v.Verify(context.Background(), s.token(t, nil)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("still taken: %v", err)
 	}
@@ -295,14 +313,19 @@ func TestConfigurationsThatAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*Config){
-		"no issuer":          func(c *Config) { c.Issuer = "" },
-		"no audience":        func(c *Config) { c.Audiences = nil },
-		"an empty audience":  func(c *Config) { c.Audiences = []string{"the-app", " "} },
-		"no role":            func(c *Config) { c.Role = "" },
-		"http elsewhere":     func(c *Config) { c.Issuer = "http://signin.example/app/" },
-		"not an address":     func(c *Config) { c.Issuer = "signin.example" },
-		"a password in it":   func(c *Config) { c.Issuer = "https://a:b@signin.example/" },
-		"an address's query": func(c *Config) { c.Issuer = "https://signin.example/?a=b" },
+		"no issuer":                          func(c *Config) { c.Issuer = "" },
+		"no audience":                        func(c *Config) { c.Audiences = nil },
+		"an empty audience":                  func(c *Config) { c.Audiences = []string{"the-app", " "} },
+		"no role":                            func(c *Config) { c.Role = "" },
+		"http elsewhere":                     func(c *Config) { c.Issuer = "http://signin.example/app/" },
+		"not an address":                     func(c *Config) { c.Issuer = "signin.example" },
+		"a password in it":                   func(c *Config) { c.Issuer = "https://a:b@signin.example/" },
+		"the role in a field PocketBase has": func(c *Config) { c.RoleField = "tokenKey" },
+		"the role in the email":              func(c *Config) { c.RoleField = "email" },
+		"the subject in the email":           func(c *Config) { c.SubjectField = "email" },
+		"the role as a capability":           func(c *Config) { c.RoleField = "capabilities" },
+		"one field for both":                 func(c *Config) { c.RoleField, c.SubjectField = "x", "x" },
+		"an address's query":                 func(c *Config) { c.Issuer = "https://signin.example/?a=b" },
 	} {
 		c := ok
 		change(&c)
@@ -361,6 +384,10 @@ func program(t *testing.T, v *Verifier) (core.App, string) {
 	Register(e, v)
 	router.GET("/who", func(re *core.RequestEvent) error {
 		return re.JSON(http.StatusOK, map[string]any{"id": re.Auth.Id, "collection": re.Auth.Collection().Name, "role": re.Auth.GetString("role")})
+	}).Bind(apis.RequireAuth())
+	router.Route("QUERY", "/follow", func(re *core.RequestEvent) error {
+		_, ok := re.Request.Context().Deadline()
+		return re.JSON(http.StatusOK, map[string]any{"ends": ok})
 	}).Bind(apis.RequireAuth())
 	router.GET("/follow", func(re *core.RequestEvent) error {
 		until, ok := re.Request.Context().Deadline()
@@ -542,5 +569,170 @@ func TestTwoFirstCallsAtOnce(t *testing.T) {
 	}
 	if n, _ := app.CountRecords(CollectionName); n != 1 {
 		t.Errorf("%d rows for one person", n)
+	}
+}
+
+func TestAKnownKeyNeverWaitsForTheServer(t *testing.T) {
+	s := newServer(t)
+	v := s.verifier(t)
+	now := time.Now()
+	v.keys.now = func() time.Time { return now }
+	if _, _, err := v.Verify(context.Background(), s.token(t, nil)); err != nil {
+		t.Fatal(err)
+	}
+	stuck := make(chan struct{})
+	s.hang.Store(&stuck)
+	defer func() { close(stuck); v.keys.reading.Lock(); v.keys.reading.Unlock() }()
+	now = now.Add(keysFresh + time.Second)
+	for range 3 {
+		began := time.Now()
+		if _, _, err := v.Verify(context.Background(), s.token(t, nil)); err != nil || time.Since(began) > time.Second {
+			t.Fatalf("%v after %s", err, time.Since(began))
+		}
+	}
+}
+
+func TestACallerWhoGoesAwayDoesNotSpoilTheReading(t *testing.T) {
+	s := newServer(t)
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.verifier(t).Verify(gone, s.token(t, nil)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeysThatAreNotTaken(t *testing.T) {
+	weak, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*server) string{
+		"a weak one": func(s *server) string {
+			s.keys.Store([]map[string]any{rsaJWK("weak", weak)})
+			return sign(t, jwt.SigningMethodRS256, "weak", weak, s.claims())
+		},
+		"over plain http": func(s *server) string { s.keysAt.Store("http://keys.example/"); return s.token(t, nil) },
+		"somewhere else":  func(s *server) string { s.keysAt.Store(s.URL + "/moved"); return s.token(t, nil) },
+	} {
+		s := newServer(t)
+		if _, _, err := s.verifier(t).Verify(context.Background(), change(s)); !errors.Is(err, ErrNoKeys) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func post(t *testing.T, address, token, body string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, address, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestPocketBasesOwnAccountRoutesAreShut(t *testing.T) {
+	s := newServer(t)
+	app, at := program(t, s.verifier(t))
+	token := s.token(t, nil)
+	col, err := app.FindCollectionByNameOrId(CollectionName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/files/token", "/api/collections/" + CollectionName + "/request-email-change",
+		"/api/collections/" + col.Id + "/request-email-change", "/api/collections/" + CollectionName + "/auth-refresh"} {
+		if code := post(t, at+path, token, `{"newEmail":"stranger@example.test"}`); code != http.StatusForbidden {
+			t.Errorf("%s: %d", path, code)
+		}
+	}
+	if code, _ := get(t, at+"/api/collections/members_read/records", token); code != 200 {
+		t.Errorf("a view: %d", code)
+	}
+}
+
+func TestAnyWayOfFollowingEnds(t *testing.T) {
+	s := newServer(t)
+	_, at := program(t, s.verifier(t))
+	req, _ := http.NewRequest("QUERY", at+"/follow", nil)
+	req.Header.Set("Authorization", "bearer "+s.token(t, nil))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if raw, _ := io.ReadAll(resp.Body); !strings.Contains(string(raw), `"ends":true`) {
+		t.Errorf("%d %s", resp.StatusCode, raw)
+	}
+}
+
+func TestACollectionLoosenedIsShutAtTheNextStart(t *testing.T) {
+	s := newServer(t)
+	v := s.verifier(t)
+	app, at := program(t, v)
+	col, err := app.FindCollectionByNameOrId(CollectionName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col.PasswordAuth.Enabled = true
+	col.CreateRule, col.ListRule, col.UpdateRule, col.AuthRule = types.Pointer(""), types.Pointer(""), types.Pointer(""), types.Pointer("")
+	if err := app.Save(col); err != nil {
+		t.Fatal(err)
+	}
+	// even before that, an account of its own there is nobody's
+	rec := core.NewRecord(col)
+	rec.Id = CallerID("x", "y")
+	rec.SetRandomPassword()
+	rec.Set("role", "operator")
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	own, err := rec.NewAuthToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, who := get(t, at+"/who", own); code != 401 {
+		t.Errorf("a token of the program's own for that collection: %d %v", code, who)
+	}
+	if err := v.EnsureCollection(app); err != nil {
+		t.Fatal(err)
+	}
+	if col, err = app.FindCollectionByNameOrId(CollectionName); err != nil {
+		t.Fatal(err)
+	}
+	if col.PasswordAuth.Enabled || col.CreateRule != nil || col.ListRule != nil || col.UpdateRule != nil || col.AuthRule != nil {
+		t.Error("still open")
+	}
+}
+
+func TestACollectionSomebodyElseMadeIsNotTaken(t *testing.T) {
+	for name, col := range map[string]*core.Collection{"an auth one": core.NewAuthCollection(CollectionName), "another kind": core.NewBaseCollection(CollectionName)} {
+		app, err := tests.NewTestApp()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Save(col); err != nil {
+			t.Fatal(err)
+		}
+		if err := newServer(t).verifier(t).EnsureCollection(app); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+		app.Cleanup()
+	}
+}
+
+func TestTheSubjectFieldIsTheCallersID(t *testing.T) {
+	s := newServer(t)
+	v, err := New(Config{Issuer: s.issuer, Audiences: []string{"the-app"}, Role: "member", SubjectField: "person"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, at := program(t, v)
+	get(t, at+"/who", s.token(t, nil))
+	id := CallerID(s.issuer, "somebody")
+	if rec, err := app.FindRecordById(CollectionName, id); err != nil || rec.GetString("person") != id {
+		t.Errorf("%v %v", rec, err)
 	}
 }

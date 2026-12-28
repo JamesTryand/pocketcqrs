@@ -12,6 +12,10 @@ All notable changes to PocketCQRS. Format loosely follows
   The caller has a lasting id of their own and the one role named; nothing else in the token is read. Without the flags
   nothing changes. `docs/reference/cli.md`, "Signed in elsewhere, passed on by a frontend".
 
+### Fixed
+
+- A followed view (`/live`) opened with `bearer` in small letters did not end when its token did.
+
 ### Changed
 
 - `schema openapi` says that the token may be a sign-in server's. It names none: which server is the deployment's to say.

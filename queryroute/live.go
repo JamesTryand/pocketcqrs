@@ -169,7 +169,10 @@ func live(re *core.RequestEvent, spec Spec, cfg Config, terms url.Values) error 
 // The token was already verified by PocketBase's auth middleware; only its
 // exp claim is read here.
 func tokenExpiry(re *core.RequestEvent) time.Time {
-	token := strings.TrimSpace(strings.TrimPrefix(re.Request.Header.Get("Authorization"), "Bearer "))
+	token := strings.TrimSpace(re.Request.Header.Get("Authorization"))
+	if len(token) > 7 && strings.EqualFold(token[:7], "Bearer ") { // as PocketBase reads it
+		token = strings.TrimSpace(token[7:])
+	}
 	if token == "" {
 		return time.Time{}
 	}

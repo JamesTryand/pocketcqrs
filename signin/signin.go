@@ -14,7 +14,9 @@
 //     audiences (any other application of the same server gets genuine tokens
 //     too); and that it has not run out. A token with no end is refused.
 //   - That nobody acts for the person (an "act" claim, RFC 8693): the event
-//     would name the wrong one of the two.
+//     would name the wrong one of the two. Nor is the notice taken that a server
+//     sends round when somebody signs out. An id token of the same server and
+//     application is: it says the same of the same person.
 //
 // Who the caller is: an id made from the issuer and the subject (CallerID), the
 // same on every node and for good, that no account of this program can have.
@@ -33,10 +35,12 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/pocketbase/pocketbase/core"
 )
 
 var (
@@ -52,6 +56,11 @@ var (
 
 // methods are the signatures taken: public-key ones only.
 var methods = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"}
+
+// takenFields mean something else on an auth record: PocketBase's own, and the
+// one that opens the ops routes (authverify.RequireCapability).
+var takenFields = []string{core.FieldNameId, core.FieldNameEmail, core.FieldNameEmailVisibility, core.FieldNameVerified,
+	core.FieldNameTokenKey, core.FieldNamePassword, core.FieldNameCollectionId, core.FieldNameCollectionName, core.FieldNameExpand, "capabilities"}
 
 // leeway allows for two machines' clocks.
 const leeway = 30 * time.Second
@@ -112,6 +121,17 @@ func New(cfg Config) (*Verifier, error) {
 	if cfg.RoleField == "" {
 		cfg.RoleField = "role"
 	}
+	if cfg.SubjectField == core.FieldNameId {
+		cfg.SubjectField = "" // the row's own id is what it is anyway
+	}
+	for _, f := range []string{cfg.RoleField, cfg.SubjectField} {
+		if slices.Contains(takenFields, f) {
+			return nil, fmt.Errorf("signin: %q cannot hold a caller's role or subject here: it has a meaning of its own", f)
+		}
+	}
+	if cfg.RoleField == cfg.SubjectField {
+		return nil, errors.New("signin: one field cannot hold both a caller's role and their subject")
+	}
 	return &Verifier{
 		cfg:  cfg,
 		keys: newKeySet(cfg.Issuer),
@@ -135,7 +155,8 @@ func loopback(host string) bool {
 
 type claims struct {
 	jwt.RegisteredClaims
-	Act any `json:"act"`
+	Act    any `json:"act"`
+	Events any `json:"events"`
 }
 
 // Verify answers who a token says is calling, and until when.
@@ -161,6 +182,10 @@ func (v *Verifier) Verify(ctx context.Context, token string) (callerID string, u
 		return "", time.Time{}, fmt.Errorf("%w: it names nobody", ErrInvalid)
 	case c.Act != nil:
 		return "", time.Time{}, fmt.Errorf("%w: somebody acts for the person it names", ErrInvalid)
+	case c.Events != nil:
+		// what a server sends round when somebody signs out (a security event,
+		// RFC 8417): it tells of a person, it does not speak for them
+		return "", time.Time{}, fmt.Errorf("%w: it is a notice, not a sign-in", ErrInvalid)
 	}
 	return CallerID(v.cfg.Issuer, c.Subject), c.ExpiresAt.Time, nil
 }

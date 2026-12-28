@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	// keysFresh is how long keys are used before they are read again, so a key
-	// the server withdraws stops being taken.
+	// keysFresh is how long keys are used before the next call sets off another
+	// reading, so a key the server withdraws stops being taken. That call, and
+	// any other with a known key, does not wait for it.
 	keysFresh = time.Hour
 	// keysUsable is how long they are still used when they cannot be read again.
 	keysUsable = 24 * time.Hour
@@ -66,9 +67,17 @@ func (s *keySet) find(ctx context.Context, kid, alg string) (crypto.PublicKey, e
 		return nil, errors.New("it names no key")
 	}
 	k, known, fresh := s.held(kid)
-	if !known || !fresh {
+	switch {
+	case !known:
+		s.reading.Lock()
 		s.readAgain(ctx)
+		s.reading.Unlock()
 		k, known, _ = s.held(kid)
+	case !fresh && s.reading.TryLock():
+		go func() {
+			defer s.reading.Unlock()
+			s.readAgain(ctx)
+		}()
 	}
 	if !known {
 		s.mu.RLock()
@@ -95,9 +104,8 @@ func (s *keySet) held(kid string) (k publicKey, known, fresh bool) {
 	return k, known, age <= keysFresh
 }
 
+// readAgain asks the server. The caller holds s.reading.
 func (s *keySet) readAgain(ctx context.Context) {
-	s.reading.Lock()
-	defer s.reading.Unlock()
 	s.mu.RLock()
 	wait := !s.tried.IsZero() && s.now().Sub(s.tried) < keysPause
 	s.mu.RUnlock()

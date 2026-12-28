@@ -522,27 +522,46 @@ pocketcqrs serve \
 
 - **What is checked:** the signature, with the keys the issuer publishes
   (public-key methods only); the issuer; that the token is for a named audience;
-  that it has not run out. The server must therefore issue its access tokens as
-  signed JWTs. A token under which somebody acts for another person (`act`) is
-  refused. One that does not hold is as no token: `401` where a caller is needed.
+  that it has not run out, by more than 30 seconds for two machines' clocks. The
+  server must issue its access tokens as signed JWTs (in Authentik: give the
+  provider a signing key). A token under which somebody acts for another person
+  (`act`) is refused, and so is a sign-out notice. An id token of the same issuer
+  and audience is taken as an access token is. How long a token lasts is the
+  server's to say: keep it to minutes. Signing out ends nothing here before that.
+- **One issuer, so one application for all your frontends,** where each
+  application has an issuer of its own, as Authentik's have by default. Several
+  audiences help only where applications share an issuer. The issuer's
+  description must be under its own address
+  (`<issuer>/.well-known/openid-configuration`): Authentik's other issuer mode,
+  "same identifier for all providers", does not work here yet.
 - **Who the caller is:** `signin-` and 32 hexadecimal digits, made from the issuer
   and the token's subject (`signin.CallerID`). It is the event's `actor`, and what
   an owner is compared with, so it is in your events for good. **A new issuer
-  address, or subjects made another way, makes everyone somebody else:** settle
-  both before real people sign in. (Authentik's issuer has the application's
-  name in it, by default.)
-- **What they may do:** the one role you name. No role, group, name or address in
-  the token is read.
+  address, a renamed or second application, or a server that names its people
+  afresh makes everyone somebody else,** and nothing links the two: settle this
+  before real people sign in.
+- **What they may do:** what the one role you name opens, and what is open to any
+  signed-in caller, a command with no rule among it. No role, group, name or
+  address in the token is read.
 - **What is kept:** a row in the auth collection `outside_users`, the id and the
-  role, because access rules (`@request.auth.role`) look the caller up. Nobody can
-  register or sign in there, and no token of this program's is issued for it.
-- **When a sign-in ends,** so does a read opened with it: a view being followed
-  closes, and the frontend opens it again with the next token. PocketBase's own
-  realtime (`/api/realtime`) does not do that.
-- **The server being down** does not stop this program starting. Its keys are kept
-  for an hour, and up to a day when they cannot be read again; without them the
-  answer is `503`, and this program's own accounts go on working.
-- **Several nodes:** give each the same three flags. Each checks for itself.
+  role, because access rules (`@request.auth.role`) look the caller up. The program
+  shuts that collection at every start, so nobody can register or sign in there,
+  and it does not start on one of that name made for something else. PocketBase's
+  own routes for an account (changing its address, renewing its token, a token for
+  protected files) answer these callers `403`.
+- **When a sign-in ends,** so does a view followed with it, and the frontend opens
+  it again with the next token. PocketBase's own realtime (`/api/realtime`) does
+  not do that.
+- **The server being down** does not stop this program starting. Its keys are read
+  again an hour after they were last read, when a call comes, and are used for up
+  to a day when they cannot be. Nobody whose key is known waits for that. With no
+  keys, any request carrying such a token is answered `503`, one for a public page
+  too; this program's own accounts go on working.
+- **Several nodes:** give each the same three flags. Each checks for itself. With
+  `--cqrsVerifyAuth`, a token refused here is still shown to the master, so it is a
+  `503` rather than a `401` while the master is down.
+- **A refusal's reason** is in the log at debug level; the caller is told only
+  `401`.
 
 The model says none of this, and nothing generated changes with it.
 

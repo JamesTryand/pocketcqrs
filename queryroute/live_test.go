@@ -206,18 +206,20 @@ func TestLiveRouteEndsWhenTheTokenExpires(t *testing.T) {
 	if err := app.Save(rec); err != nil {
 		t.Fatal(err)
 	}
-	token, err := rec.NewStaticAuthToken(2 * time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	live := openLive(t, srv.URL, token, queryroute.PathPrefix+"tickets/live")
-	if name, _ := live.next(); name != "view" {
-		t.Fatalf("first event: %s", name)
-	}
-	if name, _ := live.next(); name != "expired" {
-		t.Fatalf("want expired, got %q", name)
-	}
-	if name, _ := live.next(); name != "" {
-		t.Fatalf("the stream must end after expired, got %q", name)
+	for _, prefix := range []string{"", "Bearer ", "bearer "} { // PocketBase takes each
+		token, err := rec.NewStaticAuthToken(2 * time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live := openLive(t, srv.URL, prefix+token, queryroute.PathPrefix+"tickets/live")
+		if name, _ := live.next(); name != "view" {
+			t.Fatalf("first event: %s", name)
+		}
+		if name, _ := live.next(); name != "expired" {
+			t.Fatalf("want expired, got %q", name)
+		}
+		if name, _ := live.next(); name != "" {
+			t.Fatalf("the stream must end after expired, got %q", name)
+		}
 	}
 }
