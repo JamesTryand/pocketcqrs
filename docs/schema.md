@@ -251,7 +251,15 @@ reaches the other's row. The read model marks a field of its own with
 listed (`%` written `%25`, `:` written `%3A`); the parts stay ordinary fields.
 No event may carry a field of the key's name, each part must always be there
 and plain, and the read model may have no `count`, `sum` or `groupBy`, which
-find a row by one field.
+find a row by one field. Use text for the parts: nothing refuses another type,
+but JavaScript and Go can write a very large number differently, and Go stops
+the projection at a boolean.
+
+Two limits of `rowKeyField`, with one field or several. A `match` filter on an
+ordinary field is accepted, but its index is kept by stream too, so a search
+misses rows: don't use one. And the key of a read model that already has rows
+can't just be changed: the old unique index stays, and the rows with it. Give
+the read model a new name instead, and it is filled from the events.
 
 ### A field set by event
 
