@@ -134,22 +134,30 @@ func (w *Writer) Enqueue(ctx context.Context, aggregate, aggregateID, command st
 	if err != nil {
 		return "", nil, fmt.Errorf("batching: read head position: %w", err)
 	}
-	qc, err := w.queue.EnqueueCommand(ctx, aggregate, aggregateID, command, payload, metaJSON, head)
+	id, err = commandqueue.NewID()
 	if err != nil {
 		return "", nil, err
 	}
 
+	// waiting before it is queued: from then on the writer may decide it at any
+	// moment, and an answer nobody waits for is lost
 	ch := make(chan Outcome, 1)
 	w.waitersMu.Lock()
-	w.waiters[qc.ID] = ch
+	w.waiters[id] = ch
 	w.waitersMu.Unlock()
+	if _, err := w.queue.EnqueueCommandAs(ctx, id, aggregate, aggregateID, command, payload, metaJSON, head); err != nil {
+		w.waitersMu.Lock()
+		delete(w.waiters, id)
+		w.waitersMu.Unlock()
+		return "", nil, err
+	}
 
 	select {
 	case w.nudge <- struct{}{}:
 	default:
 	}
 
-	return qc.ID, ch, nil
+	return id, ch, nil
 }
 
 // Start runs the batch-forming loop in the background until ctx is done:

@@ -52,6 +52,41 @@ func taskDecider() *decider.Decider[taskState] {
 	}
 }
 
+// Once a command is in the queue the writer may decide it at once, on its
+// ticker or on another command's nudge. If its caller were not waiting yet, the
+// answer would go to nobody: applied, and told as a 504.
+func TestACommandIsNotQueuedBeforeItsCallerWaits(t *testing.T) {
+	_, queue, _, w := setup(t)
+	w.waitersMu.Lock() // nobody can start to wait
+	queued := make(chan error, 1)
+	go func() {
+		_, _, err := w.Enqueue(context.Background(), "task", "t1", "Create", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z"})
+		queued <- err
+	}()
+	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if pending, err := queue.PendingCommands(context.Background(), 1); err != nil || len(pending) != 0 {
+			t.Errorf("%d queued, %v", len(pending), err)
+			break
+		}
+	}
+	w.waitersMu.Unlock()
+	if err := <-queued; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A command that could not be queued leaves nobody waiting.
+func TestACommandThatIsNotQueuedLeavesNobodyWaiting(t *testing.T) {
+	_, queue, _, w := setup(t)
+	queue.Close()
+	if _, _, err := w.Enqueue(context.Background(), "task", "t1", "Create", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z"}); err == nil {
+		t.Fatal("queued in a closed queue")
+	}
+	if len(w.waiters) != 0 {
+		t.Errorf("%d still waiting", len(w.waiters))
+	}
+}
+
 func setup(t *testing.T) (*events.Store, *commandqueue.Store, *decider.Registry, *Writer) {
 	t.Helper()
 	store, err := events.Open(filepath.Join(t.TempDir(), "events.db"))

@@ -22,6 +22,9 @@ rows owned by a `signin-…` id v0.47.0 gave somebody. An `http` function's `req
 
 ### Fixed
 
+- With command batching (the default), a command could be decided before its caller was waiting for the answer: it was applied,
+  and the caller told `504` ten seconds later. The caller now waits before the command is queued
+  (`commandqueue.EnqueueCommandAs`).
 - A caller known by an id that begins `reactor:`, `extcall:` or `system:` is refused (`403`): the events would have said the
   system did it.
 

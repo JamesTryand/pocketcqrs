@@ -90,10 +90,25 @@ func (s *Store) Close() error { return s.db.Close() }
 // bounds a later restart-recovery scan to events appended since this
 // command arrived, instead of the whole log.
 func (s *Store) EnqueueCommand(ctx context.Context, aggregate, aggregateID, command string, payload, meta json.RawMessage, enqueuedAtPosition int64) (QueuedCommand, error) {
+	id, err := NewID()
+	if err != nil {
+		return QueuedCommand{}, err
+	}
+	return s.EnqueueCommandAs(ctx, id, aggregate, aggregateID, command, payload, meta, enqueuedAtPosition)
+}
+
+// NewID is the id of a command about to be queued.
+func NewID() (string, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return QueuedCommand{}, fmt.Errorf("commandqueue: generate id: %w", err)
+		return "", fmt.Errorf("commandqueue: generate id: %w", err)
 	}
+	return id.String(), nil
+}
+
+// EnqueueCommandAs is EnqueueCommand under an id from NewID, for a caller that
+// has to know it before the command can be taken from the queue.
+func (s *Store) EnqueueCommandAs(ctx context.Context, id, aggregate, aggregateID, command string, payload, meta json.RawMessage, enqueuedAtPosition int64) (QueuedCommand, error) {
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
 	}
@@ -102,7 +117,7 @@ func (s *Store) EnqueueCommand(ctx context.Context, aggregate, aggregateID, comm
 	}
 
 	qc := QueuedCommand{
-		ID:                 id.String(),
+		ID:                 id,
 		Aggregate:          aggregate,
 		AggregateID:        aggregateID,
 		Command:            command,
@@ -110,7 +125,7 @@ func (s *Store) EnqueueCommand(ctx context.Context, aggregate, aggregateID, comm
 		Meta:               meta,
 		EnqueuedAtPosition: enqueuedAtPosition,
 	}
-	err = s.db.QueryRowContext(ctx,
+	err := s.db.QueryRowContext(ctx,
 		`INSERT INTO command_queue (id, aggregate, aggregate_id, command, payload, meta, enqueued_at_position)
 		 VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING position, enqueued`,
 		qc.ID, qc.Aggregate, qc.AggregateID, qc.Command, string(qc.Payload), string(qc.Meta), qc.EnqueuedAtPosition,
