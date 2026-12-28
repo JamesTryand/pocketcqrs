@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/jamestryand/pocketcqrs/cmdauth"
@@ -35,21 +36,23 @@ func OpenAPI(doc *Document, mapped *Mapped, opts Options, lang string) ([]byte, 
 	paths, tags := object{}, []any{}
 	reads := object{}
 	for _, d := range mapped.Domains {
+		// what the target refuses to generate has no API to describe
+		if err := generates(d, lang); err != nil {
+			return nil, err
+		}
 		seen := map[string]bool{}
 		for _, c := range d.Commands {
 			if seen[c.Name] {
 				continue // sent by several slices, taken once
 			}
 			seen[c.Name] = true
-			paths.set("/api/cqrs/"+d.Aggregate+"/{id}/"+c.Name, object{{"post", w.command(d.Aggregate, c)}})
+			paths.set("/api/cqrs/"+d.Aggregate+"/{id}/"+c.Name, object{{"post", w.command(d, c)}})
 		}
 		if len(seen) > 0 {
 			tags = append(tags, object{{"name", d.Aggregate}, {"description", "Commands on one " + decider.AggregateWords(d.Aggregate) + "."}})
 		}
 		for _, rm := range d.ReadModels {
-			if err := w.read(&reads, rm); err != nil {
-				return nil, err
-			}
+			w.read(&reads, rm)
 		}
 	}
 	if len(reads) > 0 {
@@ -70,8 +73,8 @@ func OpenAPI(doc *Document, mapped *Mapped, opts Options, lang string) ([]byte, 
 				{"description", "The signed-in caller's own token."}}}}},
 			{"parameters", object{{"IdempotencyKey", object{
 				{"name", "Idempotency-Key"}, {"in", "header"}, {"required", false},
-				{"description", "Your own key for this request. Sending the same request again with it gives the first answer again " +
-					"instead of doing it twice. Without it, a retry can apply twice."},
+				{"description", "Your own key for this request. Once a request with it has been accepted, " +
+					"sending the same one again gives that answer again instead of doing it twice. Without it, a retry can apply twice."},
 				{"schema", object{{"type", "string"}, {"maxLength", 200}}}}}}},
 			{"responses", openAPIResponses()},
 			{"schemas", schemas},
@@ -88,6 +91,18 @@ func OpenAPI(doc *Document, mapped *Mapped, opts Options, lang string) ([]byte, 
 }
 
 const readTag = "views"
+
+func generates(d scaffold.Domain, lang string) (err error) {
+	if lang == "go" {
+		_, err = d.GenerateGo()
+	} else {
+		_, err = d.Generate()
+	}
+	if err != nil {
+		return fmt.Errorf("--lang %s cannot generate %s: %w", lang, d.Aggregate, err)
+	}
+	return nil
+}
 
 type openAPI struct {
 	doc     *Document
@@ -152,10 +167,11 @@ func paragraphs(parts ...string) string {
 
 // ---- commands ----
 
-func (w *openAPI) command(agg string, c scaffold.Command) object {
+func (w *openAPI) command(d scaffold.Domain, c scaffold.Command) object {
+	agg := d.Aggregate
 	id, def := w.commandDef(agg, c.Name)
 	words := decider.AggregateWords(agg)
-	fields := def.Fields
+	fields := w.commandFields(id, def)
 
 	types := make([]any, 0, len(c.Events))
 	for _, e := range c.Events {
@@ -167,14 +183,14 @@ func (w *openAPI) command(agg string, c scaffold.Command) object {
 	w.schemas.set(name, objectSchema(fields, false))
 
 	body := object{{"schema", ref("schemas", name)}}
-	if ex := w.accepted(id); len(ex) > 0 {
+	if ex := w.accepted(id, def); len(ex) > 0 {
 		body.set("examples", ex)
 	}
 	needsBody := false
 	for _, f := range fields {
 		needsBody = needsBody || !f.Optional
 	}
-	refused, forbidden := w.refusals(id, agg, c)
+	refused, forbidden := w.refusals(id, d, c)
 	responses := object{
 		{"200", object{{"description", "Done. What was recorded, or an empty list when there was nothing to record."},
 			{"content", object{{"application/json", object{{"schema", object{{"type", "object"}, {"required", []any{"events"}},
@@ -216,6 +232,22 @@ func (w *openAPI) commandDef(agg, name string) (string, Command) {
 	return "", Command{Name: name}
 }
 
+// commandFields are the command's fields by the names the program reads. One an
+// accepted scenario leaves out is not required, whatever the document says: the
+// program takes the command without it.
+func (w *openAPI) commandFields(id string, def Command) []Field {
+	out := append([]Field{}, def.Fields...)
+	for i, f := range out {
+		out[i].Name = scaffold.SanitizeName(f.Name)
+		for _, when := range w.acceptedWhens(id) {
+			if _, sent := when.fields[f.Name]; !sent {
+				out[i].Optional = true
+			}
+		}
+	}
+	return out
+}
+
 func idFieldNote(fields []Field) string {
 	for _, f := range fields {
 		if f.IDAttribute {
@@ -230,13 +262,12 @@ func idFieldNote(fields []Field) string {
 func (w *openAPI) sentItself(id string) string {
 	var by []string
 	for _, s := range w.doc.Slices {
-		if s.CommandID != id {
-			continue
-		}
-		if s.Pattern != PatternAutomation {
+		switch {
+		case s.CommandID == id && s.Pattern != PatternAutomation:
 			return ""
+		case s.CommandID == id, s.Effect != nil && s.Effect.GaveUp.CommandID == id:
+			by = append(by, s.Name)
 		}
-		by = append(by, s.Name)
 	}
 	if len(by) == 0 {
 		return ""
@@ -291,10 +322,15 @@ func orRole(bypass []string) string {
 
 func (w *openAPI) viewName(id string) string { return orElse(w.doc.ReadModels[id].Name, id) }
 
-// accepted are the document's own examples of the command being accepted.
-func (w *openAPI) accepted(id string) object {
-	out := object{}
-	var seen []any
+type acceptedWhen struct {
+	scenario Scenario
+	data     json.RawMessage
+	fields   map[string]json.RawMessage
+}
+
+// acceptedWhens are the document's own examples of the command being accepted
+// that say what it carried.
+func (w *openAPI) acceptedWhens(id string) (out []acceptedWhen) {
 	for _, s := range w.doc.Slices {
 		for _, sc := range s.Scenarios {
 			if sc.Kind != KindStateChange {
@@ -304,15 +340,45 @@ func (w *openAPI) accepted(id string) object {
 			if err != nil || when.CommandID != id || len(when.Data) == 0 {
 				continue
 			}
-			var v any
-			if json.Unmarshal(when.Data, &v) != nil || containsEqual(seen, v) {
-				continue
+			a := acceptedWhen{scenario: sc, data: when.Data}
+			if json.Unmarshal(when.Data, &a.fields) == nil {
+				out = append(out, a)
 			}
-			seen = append(seen, v)
-			out.set(sc.ID, object{{"summary", sc.Name}, {"value", when.Data}})
 		}
 	}
 	return out
+}
+
+func (w *openAPI) accepted(id string, def Command) object {
+	out := object{}
+	var seen []any
+	for _, a := range w.acceptedWhens(id) {
+		var v any
+		if json.Unmarshal(a.data, &v) != nil || containsEqual(seen, v) {
+			continue
+		}
+		seen = append(seen, v)
+		out.set(a.scenario.ID, object{{"summary", a.scenario.Name}, {"value", asRead(a, def.Fields)}})
+	}
+	return out
+}
+
+// asRead is an example's data by the names the program reads: as written,
+// unless the document names a field in a way no program can.
+func asRead(a acceptedWhen, fields []Field) any {
+	renamed := false
+	for _, f := range fields {
+		if to := scaffold.SanitizeName(f.Name); to != f.Name {
+			if v, ok := a.fields[f.Name]; ok {
+				delete(a.fields, f.Name)
+				a.fields[to], renamed = v, true
+			}
+		}
+	}
+	if renamed {
+		return a.fields
+	}
+	return a.data
 }
 
 func containsEqual(list []any, v any) bool {
@@ -324,13 +390,16 @@ func containsEqual(list []any, v any) bool {
 	return false
 }
 
+// quoted is what a refusal quotes: an id, which is each program's own.
+var quoted = regexp.MustCompile(`"[^"]*"`)
+
 type refusal struct{ reason, message string }
 
 // refusals are the command's own answers of 400 and of 403: the generated
 // ones, the document's declared ones, and then any other its error scenarios
 // show, whose rule is hand-written.
-func (w *openAPI) refusals(id, agg string, c scaffold.Command) (refused, forbidden []refusal) {
-	said := map[string]bool{}
+func (w *openAPI) refusals(id string, d scaffold.Domain, c scaffold.Command) (refused, forbidden []refusal) {
+	agg, said, naming := d.Aggregate, map[string]bool{}, map[string]bool{}
 	add := func(to *[]refusal, r refusal) {
 		if r.message != "" && !said[r.message] {
 			said[r.message] = true
@@ -354,6 +423,25 @@ func (w *openAPI) refusals(id, agg string, c scaffold.Command) (refused, forbidd
 	if c.Once {
 		add(&refused, refusal{decider.ReasonAlreadyExists, decider.AlreadyExistsMessage(agg)})
 	}
+	if d.RefusesToBeginAgain(c) {
+		add(&refused, refusal{message: decider.EndedMessage(agg)})
+	}
+	// the registry's own, of a stream continued by another: they name ids, so a
+	// scenario showing one is the same refusal
+	for _, e := range eventsOf(d) {
+		if e.CarriesTo != "" {
+			m := decider.ClosedMessage(agg, "this one", "the next")
+			naming[quoted.ReplaceAllString(m, "")] = true
+			add(&refused, refusal{message: m})
+		}
+	}
+	for _, e := range c.Events {
+		if e.Continues != "" {
+			m := decider.ContinuedMessage(agg, "that one", "another")
+			naming[quoted.ReplaceAllString(m, "")] = true
+			add(&refused, refusal{message: m})
+		}
+	}
 	for _, r := range c.Refusals {
 		add(&refused, refusal{message: r.Message})
 	}
@@ -366,12 +454,20 @@ func (w *openAPI) refusals(id, agg string, c scaffold.Command) (refused, forbidd
 			if err != nil || when.CommandID != id {
 				continue
 			}
-			if then, err := sc.ErrorThen(); err == nil {
+			if then, err := sc.ErrorThen(); err == nil && !naming[quoted.ReplaceAllString(then.Error.Message, "")] {
 				add(&refused, refusal{message: then.Error.Message})
 			}
 		}
 	}
 	return refused, forbidden
+}
+
+func eventsOf(d scaffold.Domain) []scaffold.Event {
+	out := append([]scaffold.Event{}, d.Folds...)
+	for _, c := range d.Commands {
+		out = append(out, c.Events...)
+	}
+	return out
 }
 
 func problemResponse(about string, status int, refusals []refusal) object {
@@ -395,17 +491,12 @@ func problemResponse(about string, status int, refusals []refusal) object {
 
 // ---- reads ----
 
-func (w *openAPI) read(paths *object, rm scaffold.ReadModel) error {
-	id, def := w.readDef(rm.Collection)
+func (w *openAPI) read(paths *object, rm scaffold.ReadModel) {
+	def := w.readDef(rm.Collection)
 	row := scaffold.ExportName(rm.Collection) + "Row"
 	fields := def.Fields
 	if !hasField(fields, rm.Key) {
 		fields = append([]Field{{Name: rm.Key, Type: "string", Description: "Names the row."}}, fields...)
-	}
-	for _, f := range fields {
-		if f.PII && w.lang == "js" {
-			return fmt.Errorf("read model %q holds personal data (%s), which the JS target does not generate: use --lang go", id, f.Name)
-		}
 	}
 	w.schemas.set(row, objectSchema(fields, true))
 
@@ -431,7 +522,7 @@ func (w *openAPI) read(paths *object, rm scaffold.ReadModel) error {
 			{"400", jsonResponse("A filter or sort it cannot read.", ref("schemas", "ReadProblem"))},
 		})
 		paths.set("/api/collections/"+rm.Collection+"/records", object{{"get", get}})
-		return nil
+		return
 	}
 
 	var params []any
@@ -462,7 +553,14 @@ func (w *openAPI) read(paths *object, rm scaffold.ReadModel) error {
 		if f.PII || searched[f.Name] || FoldType(f) == "json" {
 			continue // encrypted, already a term, or a list: nothing to compare with
 		}
-		term(f.Name, "Only rows whose `"+f.Name+"` is this.", fieldType(f, true))
+		about, schema := "Only rows whose `"+f.Name+"` is this.", fieldType(f, true)
+		switch f.Type { // what the route compares with, not what a row shows
+		case "boolean":
+			about, schema = about+" 1 for yes, 0 for no.", object{{"type", "integer"}, {"enum", []any{0, 1}}}
+		case "date", "dateTime":
+			about += " Write the whole of it, as `2026-12-28 00:00:00.000Z`; anything shorter finds nothing."
+		}
+		term(f.Name, about, schema)
 	}
 	term("sort", "A field to order by; `-` before it for descending.", object{{"type", "string"}})
 	live := append([]any{}, params...)
@@ -505,17 +603,16 @@ func (w *openAPI) read(paths *object, rm scaffold.ReadModel) error {
 	follow.set("responses", responses(object{{"description", "The stream."},
 		{"content", object{{"text/event-stream", object{{"schema", object{{"type", "string"}}}}}}}}))
 	paths.set("/api/cqrs/rm/"+rm.Collection+"/live", object{{"get", follow}})
-	return nil
 }
 
-func (w *openAPI) readDef(collection string) (string, ReadModel) {
+func (w *openAPI) readDef(collection string) ReadModel {
 	for _, id := range sortedKeys(w.doc.ReadModels) {
 		rm := w.doc.ReadModels[id]
 		if scaffold.SanitizeName(ReadModelCollectionName(rm.Name, id)) == collection {
-			return id, rm
+			return rm
 		}
 	}
-	return collection, ReadModel{Name: collection}
+	return ReadModel{Name: collection}
 }
 
 func (w *openAPI) whoMayRead(def ReadModel, rm scaffold.ReadModel) string {
@@ -646,7 +743,10 @@ func fieldType(f Field, row bool) object {
 	var one object
 	switch f.Type {
 	case "uuid":
-		one = object{{"type", "string"}, {"format", "uuid"}}
+		one = object{{"type", "string"}}
+		if !row || cardinality(f) == "list" { // a column nothing has set reads as empty text
+			one.set("format", "uuid")
+		}
 	case "boolean":
 		one = object{{"type", "boolean"}}
 	case "integer":

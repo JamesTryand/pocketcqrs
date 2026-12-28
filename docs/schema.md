@@ -481,7 +481,8 @@ pocketcqrs schema openapi model.eventmodel.json --lang go --out openapi.json
 - **Each read model** is read as `--lang` generates it: `go` is the `/api/cqrs/rm/` route, its search by body and its live
   stream; `js` (the default) is PocketBase's record API.
 - **What it can't know:** a refusal decided in hand-written code is there only when an `error` scenario shows it, and
-  its status is then given as `400`. It names no server. It describes the generated program: a page or service in front
+  its status is then given as `400`. A field is `required` when the document doesn't call it optional and no accepted
+  scenario leaves it out; the server does not check for it. It names no server. It describes the generated program: a page or service in front
   of it has an API of its own, and the platform's own routes (administration, erasure) are in the gateway reference.
 
 It is made from the model, so write it again when the model changes; the same model always gives the same file.

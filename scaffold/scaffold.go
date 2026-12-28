@@ -945,8 +945,8 @@ func (d Domain) decider() string {
 		if c.Once {
 			fmt.Fprintf(&b, "      if (state.exists) { throw new Error('%s'); }\n", decider.AlreadyExistsMessage(d.Aggregate))
 		}
-		if c.Once && !c.CanBeginAgain && endsForGood {
-			fmt.Fprintf(&b, "      if (state.ended) { throw new Error('%s has ended and cannot begin again'); }\n", Words(d.Aggregate))
+		if d.RefusesToBeginAgain(c) {
+			fmt.Fprintf(&b, "      if (state.ended) { throw new Error('%s'); }\n", decider.EndedMessage(d.Aggregate))
 		}
 		if c.RequiresExisting {
 			fmt.Fprintf(&b, "      if (!state.exists) { throw new Error('%s'); }\n", decider.DoesNotExistMessage(d.Aggregate))

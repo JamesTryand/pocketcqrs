@@ -288,3 +288,49 @@ func TestRegisterRefusesAMisconfiguredRoute(t *testing.T) {
 		t.Fatal("a subject column that isn't a column must be refused")
 	}
 }
+
+// What a client must send to compare with a yes/no or a date column: emschema's
+// OpenAPI describes exactly this, so a change here changes that.
+func TestPlainTermsForYesNoAndDates(t *testing.T) {
+	visits := queryroute.Spec{Collection: "visits", Key: "customerId", Columns: []string{"customerId", "paid", "day"}}
+	f := setup(t, func(app core.App, _ *kms.Memory) {
+		col := core.NewBaseCollection("visits")
+		col.Fields.Add(&core.TextField{Name: "customerId"}, &core.BoolField{Name: "paid"}, &core.DateField{Name: "day"})
+		if err := app.Save(col); err != nil {
+			t.Fatal(err)
+		}
+		rec := core.NewRecord(col)
+		rec.Set("customerId", "v1")
+		rec.Set("paid", true)
+		rec.Set("day", "2026-09-15")
+		if err := app.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+	}, nil)
+	router, err := apis.NewRouter(f.app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queryroute.Register(&core.ServeEvent{App: f.app, Router: router}, visits, queryroute.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	mux, err := router.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	for body, want := range map[string]int{
+		`{"paid":1}`: 1, `{"paid":0}`: 0, `{"day":"2026-09-15 00:00:00.000Z"}`: 1,
+		// not understood today, and answered with nothing rather than refused
+		`{"paid":"true"}`: 0, `{"day":"2026-09-15"}`: 0,
+	} {
+		status, got := f.post(t, "agent", "/api/cqrs/rm/visits", body)
+		if status != 200 || len(items(t, got)) != want {
+			t.Errorf("%s: %d %s, want %d row(s)", body, status, got, want)
+		}
+	}
+	if status, _ := f.post(t, "agent", "/api/cqrs/rm/visits", `{"paid":true}`); status != 400 {
+		t.Errorf("true in a body: %d, want 400", status)
+	}
+}

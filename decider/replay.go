@@ -209,7 +209,7 @@ func checkOpened(ctx context.Context, loader StreamLoader, aggregate string, rep
 		return &LoadError{Err: err}
 	}
 	if other != "" {
-		return refuse("%s %q is already continued by %q", AggregateWords(aggregate), rep.Continues, other)
+		return refuse("%s", ContinuedMessage(aggregate, rep.Continues, other))
 	}
 	return nil
 }

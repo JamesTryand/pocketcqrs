@@ -241,6 +241,12 @@ func (d Domain) endsForGood() bool {
 	return ends && final
 }
 
+// RefusesToBeginAgain reports whether c's generated decision refuses a stream
+// that has ended (decider.EndedMessage).
+func (d Domain) RefusesToBeginAgain(c Command) bool {
+	return c.Once && !c.CanBeginAgain && d.endsForGood()
+}
+
 // eventEndsStream mirrors eventFields for the EndsStream flag: true when the
 // FIRST event named name is tagged as closing its aggregate's stream.
 func (d Domain) eventEndsStream(name string) bool {
@@ -500,8 +506,8 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 		if c.Once {
 			fmt.Fprintf(&b, "\t\t\t\tif s.Exists {\n\t\t\t\t\treturn nil, fmt.Errorf(%q)\n\t\t\t\t}\n", decider.AlreadyExistsMessage(d.Aggregate))
 		}
-		if c.Once && !c.CanBeginAgain && d.endsForGood() {
-			fmt.Fprintf(&b, "\t\t\t\tif s.Ended {\n\t\t\t\t\treturn nil, fmt.Errorf(%q)\n\t\t\t\t}\n", Words(d.Aggregate)+" has ended and cannot begin again")
+		if d.RefusesToBeginAgain(c) {
+			fmt.Fprintf(&b, "\t\t\t\tif s.Ended {\n\t\t\t\t\treturn nil, fmt.Errorf(%q)\n\t\t\t\t}\n", decider.EndedMessage(d.Aggregate))
 		}
 		if c.RequiresExisting {
 			fmt.Fprintf(&b, "\t\t\t\tif !s.Exists {\n\t\t\t\t\treturn nil, fmt.Errorf(%q)\n\t\t\t\t}\n", decider.DoesNotExistMessage(d.Aggregate))

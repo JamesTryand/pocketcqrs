@@ -2,6 +2,7 @@ package decider
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 )
@@ -49,6 +50,22 @@ func DoesNotExistMessage(aggregate string) string {
 // to a stream that already exists.
 func AlreadyExistsMessage(aggregate string) string {
 	return AggregateWords(aggregate) + " already exists"
+}
+
+// EndedMessage is the refusal a generated decider gives a create sent to a
+// stream that has ended, where an end is final.
+func EndedMessage(aggregate string) string {
+	return AggregateWords(aggregate) + " has ended and cannot begin again"
+}
+
+// ClosedMessage is the refusal of every command on a stream closed into next.
+func ClosedMessage(aggregate, id, next string) string {
+	return fmt.Sprintf("%s %q is closed: %q continues it", AggregateWords(aggregate), id, next)
+}
+
+// ContinuedMessage is the refusal of a second stream continuing previous.
+func ContinuedMessage(aggregate, previous, other string) string {
+	return fmt.Sprintf("%s %q is already continued by %q", AggregateWords(aggregate), previous, other)
 }
 
 // ReasonedError is a refusal that names its own reason. A hand-written Go
