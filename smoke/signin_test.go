@@ -50,7 +50,8 @@ func TestAFrontendPassesOnASignIn(t *testing.T) {
 		return out
 	}
 
-	h := startBackendFlags(t, map[string]string{"ticket.js": permTicket},
+	h := startBackendFlags(t, map[string]string{"ticket.js": permTicket,
+		"who.js": "//@trigger http\nfunction handle(request) { return {subject: request.auth.subject}; }\n"},
 		"--cqrsSignInIssuer="+issuer, "--cqrsSignInAudience=the-app", "--cqrsSignInRole=operator",
 		"--cqrsSubjectField=subject")
 	send := func(id, token string) (int, string) {
@@ -66,6 +67,11 @@ func TestAFrontendPassesOnASignIn(t *testing.T) {
 	}
 	if !strings.Contains(body, `"actor":"somebody"`) {
 		t.Errorf("the event does not name the person as the server does: %s", body)
+	}
+	resp := h.do(http.MethodGet, h.BackendURL+"/api/fn/who", nil, map[string]string{"Authorization": "Bearer " + token("the-app")})
+	defer resp.Body.Close()
+	if raw, _ := io.ReadAll(resp.Body); !strings.Contains(string(raw), `"subject":"somebody"`) {
+		t.Errorf("an http function is told another caller: %d %s", resp.StatusCode, raw)
 	}
 	if status, body := send("s2", token("another-app")); status != http.StatusUnauthorized {
 		t.Errorf("another application's token: %d %s", status, body)

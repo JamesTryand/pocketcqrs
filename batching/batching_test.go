@@ -2,6 +2,7 @@ package batching
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,8 @@ func taskDecider() *decider.Decider[taskState] {
 					return nil, fmt.Errorf("task already exists")
 				}
 				return []events.NewEvent{{Type: "TaskCreated", Data: json.RawMessage(`{}`)}}, nil
+			case "Note": // as good the second time
+				return []events.NewEvent{{Type: "TaskNoted", Data: json.RawMessage(`{}`)}}, nil
 			case "Complete":
 				if !s.Exists {
 					return nil, fmt.Errorf("task does not exist")
@@ -111,12 +114,12 @@ func TestAnAnswerNobodyWaitsForIsLogged(t *testing.T) {
 	var said []string
 	w.logger = func(msg string, args ...any) { said = append(said, fmt.Sprint(append([]any{msg}, args...)...)) }
 	ctx := context.Background()
-	for _, stream := range []string{"applied", "answered"} {
+	for _, stream := range []string{"stream-applied", "stream-answered"} {
 		id, _, err := w.Enqueue(ctx, "task", stream, "Create", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stream == "applied" {
+		if stream == "stream-applied" {
 			w.GiveUp(id)
 		}
 	}
@@ -126,8 +129,160 @@ func TestAnAnswerNobodyWaitsForIsLogged(t *testing.T) {
 	if _, err := w.RunOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(said) != 1 || !strings.Contains(said[0], "nobody") || !strings.Contains(said[0], "task/applied/Create") {
+	if len(said) != 1 || !strings.Contains(said[0], "nobody") || !strings.Contains(said[0], "Create") || strings.Contains(said[0], "stream-") {
 		t.Errorf("%q", said)
+	}
+}
+
+// A caller told 504 sends the command again under the same Idempotency-Key. The
+// first may still be in the queue, where neither the saved answers nor the log
+// show it: it is applied once, and the second is given its answer.
+func TestACommandSentAgainUnderItsKeyIsAppliedOnce(t *testing.T) {
+	for _, between := range []bool{false, true} { // decided in one pass, or the first before the second is sent
+		store, _, _, w := setup(t)
+		ctx := context.Background()
+		send := func(key string) <-chan Outcome {
+			t.Helper()
+			_, wait, err := w.Enqueue(ctx, "task", "t1", "Note", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z", events.IdempotencyIDField: key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return wait
+		}
+		first := send("k1")
+		if between {
+			if _, err := w.RunOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		again, other := send("k1"), send("k2")
+		for range 2 {
+			if _, err := w.RunOnce(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logged, err := store.LoadStream(ctx, "task", "t1")
+		if err != nil || len(logged) != 2 {
+			t.Fatalf("between %v: %d events, %v; want one for each key", between, len(logged), err)
+		}
+		if a, b, c := <-first, <-again, <-other; len(a.Events) != 1 || len(b.Events) != 1 || a.Events[0].ID != b.Events[0].ID || len(c.Events) != 1 || c.Events[0].ID == a.Events[0].ID {
+			t.Errorf("between %v: %+v, %+v, %+v", between, a, b, c)
+		}
+	}
+}
+
+// One that applied nothing left nothing to give: the second is decided.
+func TestACommandSentAgainAfterARefusalIsDecided(t *testing.T) {
+	_, _, _, w := setup(t)
+	ctx := context.Background()
+	var waits []<-chan Outcome
+	for _, c := range []struct{ name, key string }{{"Complete", "k1"}, {"Create", "k2"}, {"Complete", "k1"}} {
+		_, wait, err := w.Enqueue(ctx, "task", "t1", c.name, nil, map[string]any{"now": "2026-01-01T00:00:00.000Z", events.IdempotencyIDField: c.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits = append(waits, wait)
+	}
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, c := <-waits[0], <-waits[2]; !decider.IsRejection(a.Err) || c.Err != nil || len(c.Events) != 1 {
+		t.Errorf("%+v, then %+v", a, c)
+	}
+}
+
+// markingFails is a writer whose queue cannot be marked until the returned
+// function is called.
+func markingFails(t *testing.T) (*events.Store, *Writer, func()) {
+	t.Helper()
+	store, _, registry, _ := setup(t)
+	path := filepath.Join(t.TempDir(), "queue.db")
+	queue, err := commandqueue.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { queue.Close() })
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	do := func(q string) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	do("CREATE TRIGGER no_marking BEFORE UPDATE ON command_queue BEGIN SELECT RAISE(ABORT, 'no marking'); END")
+	return store, NewWriter(store, queue, registry, nil), func() { do("DROP TRIGGER no_marking") }
+}
+
+// A refusal is told only once it is settled: were the command still in the
+// queue, it could be applied after its caller was told no.
+func TestARefusalToldIsSettled(t *testing.T) {
+	store, w, mend := markingFails(t)
+	ctx := context.Background()
+	_, wait, err := w.Enqueue(ctx, "task", "t1", "Complete", nil, metaNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-wait:
+		t.Errorf("told %+v with the command still in the queue", got)
+	default:
+	}
+	mend()
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-wait; !decider.IsRejection(got.Err) {
+		t.Errorf("%+v", got)
+	}
+	if _, _, err := w.Enqueue(ctx, "task", "t1", "Create", nil, metaNow()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if logged, _ := store.LoadStream(ctx, "task", "t1"); len(logged) != 1 {
+		t.Errorf("%d events, want only the one created", len(logged))
+	}
+}
+
+// One answered and not yet marked is not said to be unanswered, on any pass.
+func TestAnAnsweredCommandIsNotSaidToBeUnanswered(t *testing.T) {
+	_, w, mend := markingFails(t)
+	var said []string
+	w.logger = func(msg string, _ ...any) {
+		if strings.Contains(msg, "nobody") {
+			said = append(said, msg)
+		}
+	}
+	ctx := context.Background()
+	_, wait, err := w.Enqueue(ctx, "task", "answered", "Create", nil, metaNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alone, _, err := w.Enqueue(ctx, "task", "alone", "Create", nil, metaNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.GiveUp(alone)
+	for pass := range 4 {
+		if pass == 3 {
+			mend()
+		}
+		if _, err := w.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := <-wait; got.Err != nil || len(said) != 1 {
+		t.Errorf("%+v; said %d times: %q", got, len(said), said)
+	}
+	if len(w.told) != 0 {
+		t.Errorf("%d kept after they were marked", len(w.told))
 	}
 }
 

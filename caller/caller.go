@@ -38,7 +38,8 @@ func (n Names) Role(auth *core.Record) string {
 }
 
 // Subject is the caller's own subject id, "" for none: what an owner is
-// compared with.
+// compared with. A field holding only spaces is none. (A read rule, which can
+// only compare, would take it for an id; no sign-in here stores one.)
 func (n Names) Subject(auth *core.Record) string {
 	if auth == nil {
 		return ""

@@ -595,12 +595,12 @@ func printGoWiringSuggestions(cmd *cobra.Command, domains []scaffold.Domain) {
 		cmd.Println("  indexes := map[string]*searchindex.Index{}")
 	}
 	cmd.Println("\n  // read routes (GET /api/cqrs/rm/{collection}), inside app.OnServe, with one")
-	cmd.Println("  // config: ResolveOwnRole as for commands; SubjectOf (optional) lets a person")
+	cmd.Println("  // config: who is caller.Names{...}, as for commands; SubjectOf (who.Subject) lets a person")
 	cmd.Println("  // read their own rows; PII only when a read model holds personal data:")
 	if searches {
-		cmd.Println("  readCfg := queryroute.Config{PII: &piiDeps, ResolveOwnRole: ownRole, SubjectOf: nil, Indexes: indexes}")
+		cmd.Println("  readCfg := queryroute.Config{PII: &piiDeps, ResolveOwnRole: who.Role, SubjectOf: nil, Indexes: indexes}")
 	} else {
-		cmd.Println("  readCfg := queryroute.Config{PII: &piiDeps, ResolveOwnRole: ownRole, SubjectOf: nil}")
+		cmd.Println("  readCfg := queryroute.Config{PII: &piiDeps, ResolveOwnRole: who.Role, SubjectOf: nil}")
 	}
 	for _, d := range domains {
 		// scaffold.ExportName and scaffold.GoPackageName, not a re-derived

@@ -59,6 +59,10 @@ type Writer struct {
 	nudge     chan struct{}
 	waitersMu sync.Mutex
 	waiters   map[string]chan Outcome
+
+	// told are commands whose outcome was handed over (or logged) and that
+	// could not be marked done yet. The writer's loop alone uses it.
+	told map[string]bool
 }
 
 // ErrQueueFull is returned by Enqueue when MaxDepth is set and already
@@ -85,6 +89,7 @@ func NewWriter(store *events.Store, queue *commandqueue.Store, registry *decider
 		maxBatch: 256,
 		nudge:    make(chan struct{}, 1),
 		waiters:  map[string]chan Outcome{},
+		told:     map[string]bool{},
 	}
 }
 
@@ -228,12 +233,14 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 			// reported an error: then its caller may still be waiting.
 			// Marked immediately rather than deferred to a later step that a
 			// subsequent failure in this same pass could skip.
-			evs, err := w.store.EventsWithCommandID(ctx, qc.Aggregate, qc.AggregateID, qc.ID)
-			if err != nil {
-				return processed, err
+			if !w.told[qc.ID] {
+				evs, err := w.store.EventsWithCommandID(ctx, qc.Aggregate, qc.AggregateID, qc.ID)
+				if err != nil {
+					return processed, err
+				}
+				w.signal(qc, Outcome{Events: evs})
 			}
-			w.signal(qc, Outcome{Events: evs})
-			w.markDoneOne(ctx, qc.ID)
+			w.markTold(ctx, qc.ID)
 			processed++
 			continue
 		}
@@ -243,13 +250,31 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 	ov := newOverlay(w.store)
 	batch := make([]events.DecidedCommand, 0, len(toDecide))
 	byID := make(map[string]commandqueue.QueuedCommand, len(toDecide))
+	keys := map[string]bool{} // of the requests in this batch
 	for _, qc := range toDecide {
 		var meta map[string]any
 		if len(qc.Meta) > 0 {
 			if err := json.Unmarshal(qc.Meta, &meta); err != nil {
-				w.signal(qc, Outcome{Err: fmt.Errorf("batching: invalid queued meta: %w", err)})
-				w.markDoneOne(ctx, qc.ID)
-				processed++
+				processed += w.settle(ctx, qc, Outcome{Err: fmt.Errorf("batching: invalid queued meta: %w", err)})
+				continue
+			}
+		}
+
+		// The same request sent again under its Idempotency-Key, while the
+		// first was still in this queue: the gateway found neither its answer
+		// nor its events. Only here are the two in one line, so here the
+		// second is given what the first applied, never applied itself.
+		key, _ := meta[events.IdempotencyIDField].(string)
+		if key != "" {
+			if keys[key] {
+				continue // the first is in this batch: the next pass finds it
+			}
+			first, err := w.registry.EventsWithIdempotencyID(ctx, qc.Aggregate, qc.AggregateID, key)
+			if err != nil {
+				return processed, err
+			}
+			if len(first) > 0 {
+				processed += w.settle(ctx, qc, Outcome{Events: first})
 				continue
 			}
 		}
@@ -260,19 +285,21 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 			// a domain rejection (or unknown-aggregate) has no side effect
 			// -- exactly like today's synchronous HandleWithMeta, it is
 			// surfaced to the caller and not automatically retried. Marked
-			// done immediately, independent of whatever a LATER command's
+			// done first, for one told no must never be applied later; and
+			// immediately, independent of whatever a LATER command's
 			// CommitBatch call in this same pass does -- a batch-commit
 			// failure elsewhere in this RunOnce call must not leave an
 			// already-signaled rejection stuck pending forever.
-			w.signal(qc, Outcome{Err: err})
-			w.markDoneOne(ctx, qc.ID)
-			processed++
+			processed += w.settle(ctx, qc, Outcome{Err: err})
 			continue
 		}
 
 		decided := decision.Command(qc.Aggregate, qc.AggregateID, qc.ID)
 		batch = append(batch, decided)
 		byID[qc.ID] = qc
+		if key != "" {
+			keys[key] = true
+		}
 		if err := ov.record(decided); err != nil {
 			return processed, err
 		}
@@ -299,9 +326,7 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 			w.signal(byID[r.CommandID], Outcome{Events: r.Events})
 		}
 		if len(doneIDs) > 0 {
-			if err := w.queue.MarkDone(ctx, doneIDs...); err != nil {
-				w.logger("batching mark done failed", "error", err)
-			}
+			w.markTold(ctx, doneIDs...)
 			processed += len(doneIDs)
 		}
 	}
@@ -309,13 +334,32 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 	return processed, nil
 }
 
-// markDoneOne marks a single command done, logging (not failing the
-// caller) on error -- used for the rare, individually-resolved paths
-// (resume cleanup, decide-time rejection) where correctness never depends
-// on this succeeding promptly, only eventually.
-func (w *Writer) markDoneOne(ctx context.Context, id string) {
-	if err := w.queue.MarkDone(ctx, id); err != nil {
-		w.logger("batching mark done failed", "error", err, "commandId", id)
+// settle marks a command that appended nothing done, then tells its caller,
+// and reports how many it settled. Where it cannot be marked nobody is told: it
+// is still in the queue, and the next pass decides it again.
+func (w *Writer) settle(ctx context.Context, qc commandqueue.QueuedCommand, outcome Outcome) int {
+	if err := w.queue.MarkDone(ctx, qc.ID); err != nil {
+		w.logger("batching mark done failed", "error", err, "commandId", qc.ID)
+		return 0
+	}
+	w.signal(qc, outcome)
+	return 1
+}
+
+// markTold marks commands done whose events are committed and whose callers
+// were told. That may lag: the next pass finds the events, and told keeps it
+// from saying again what became of them.
+func (w *Writer) markTold(ctx context.Context, ids ...string) {
+	err := w.queue.MarkDone(ctx, ids...)
+	if err != nil {
+		w.logger("batching mark done failed", "error", err)
+	}
+	for _, id := range ids {
+		if err != nil {
+			w.told[id] = true
+		} else {
+			delete(w.told, id)
+		}
 	}
 }
 
@@ -331,12 +375,15 @@ func (w *Writer) signal(qc commandqueue.QueuedCommand, outcome Outcome) {
 		ch <- outcome
 		return
 	}
-	command := qc.Aggregate + "/" + qc.AggregateID + "/" + qc.Command
-	if outcome.Err != nil {
-		w.logger("a command was refused and nobody was waiting for the answer",
-			"command", command, "commandId", qc.ID, "error", outcome.Err)
-		return
+	// not the stream's id, nor a refusal's words: either can hold personal
+	// data, and the queue has the command under its id
+	became := "applied"
+	switch {
+	case decider.IsRejection(outcome.Err):
+		became = "refused"
+	case outcome.Err != nil:
+		became = "failed"
 	}
-	w.logger("a command was applied and nobody was waiting for the answer",
-		"command", command, "commandId", qc.ID, "events", len(outcome.Events))
+	w.logger("nobody was waiting for a command's answer", "command", qc.Aggregate+"/"+qc.Command,
+		"commandId", qc.ID, "became", became, "events", len(outcome.Events))
 }

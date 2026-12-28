@@ -393,7 +393,8 @@ func writeNotes(t *testing.T, h *harness, n int) {
 }
 
 // became says whether the command at path (<aggregate>/<id>/<command>, the
-// first on its stream) was applied, whatever its caller was told.
+// first on its stream) has been applied, whatever its caller was told. None so
+// far may mean it is still in the queue: the server's log says what it became.
 func (h *harness) became(path string) string {
 	parts := strings.Split(path, "/")
 	resp := h.do(http.MethodGet, h.BackendURL+"/api/cqrs/events?aggregate="+parts[0]+"&aggregateId="+parts[1], nil,
@@ -405,7 +406,7 @@ func (h *harness) became(path string) string {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
 		return "and its stream could not be read"
 	}
-	return fmt.Sprintf("with %d events on its stream", len(out.Events))
+	return fmt.Sprintf("with %d events on its stream so far", len(out.Events))
 }
 
 // writeEach sends n commands concurrently, the i-th to /api/cqrs/<path> with

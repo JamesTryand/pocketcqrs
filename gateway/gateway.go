@@ -566,16 +566,21 @@ func handleViaBatching(re *core.RequestEvent, cfg Config, aggregate, id, cmdName
 	ctx, cancel := context.WithTimeout(re.Request.Context(), cfg.BatchTimeout)
 	defer cancel()
 
+	return answerOf(ctx, wait, func() bool { return cfg.Batching.GiveUp(queued) })
+}
+
+// answerOf waits for a queued command's outcome until ctx ends. giveUp reports
+// false when the outcome was on its way at that very moment: then it is taken.
+func answerOf(ctx context.Context, wait <-chan batching.Outcome, giveUp func() bool) ([]events.Event, error) {
 	select {
 	case outcome := <-wait:
 		return outcome.Events, outcome.Err
 	case <-ctx.Done():
-		if !cfg.Batching.GiveUp(queued) {
-			// decided at that very moment: the answer is on its way
-			outcome := <-wait
-			return outcome.Events, outcome.Err
+		if giveUp() {
+			return nil, errBatchTimeout
 		}
-		return nil, errBatchTimeout
+		outcome := <-wait
+		return outcome.Events, outcome.Err
 	}
 }
 

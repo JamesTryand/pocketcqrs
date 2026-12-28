@@ -86,7 +86,9 @@ appends carries, in its `metadata`, `idempotencyId`: a hash of the key and the
 request (never the key itself), written in the append's own transaction. If the
 node died between the append and saving the answer, or the save failed, the
 retry finds those events and gets the first `200` verbatim all the same. A
-request that appended nothing leaves nothing to find and is decided again.
+request that appended nothing leaves nothing to find and is decided again. One
+still in the queue when it is sent again (after a `504`) is applied once, and
+both get its answer.
 Saved answers are pruned after 7 days; an answer found in the log is not.
 
 Generate the key **client-side**. Only a caller that generates its own key can

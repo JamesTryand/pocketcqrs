@@ -3,6 +3,21 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.49.1 — a retry under its key is applied once
+
+### Fixed
+
+- **A command sent again under its `Idempotency-Key` after a `504` could be applied twice.** The first was still in the
+  queue, where neither the saved answers nor the log show it, so the retry the reference tells callers to make was a second
+  command. The writer now gives the second what the first applied. It was so in every release with command batching, which
+  is on by default.
+- **A command refused could be applied later,** if the queue could not be marked after its caller was told. It is marked first.
+- What is logged of an answer nobody waited for: once, not on every pass while the queue cannot be marked, and by the
+  command's kind and id in the queue. v0.49.0 wrote the stream's id and the refusal's words, which can hold personal data.
+
+A correction to v0.49.0's notes: a generated read rule and package `caller` differ in one case. A subject field holding only
+spaces is no subject id, but a read rule takes it for one. No sign-in here stores such a value.
+
 ## v0.49.0 — one place says who is calling
 
 ### Added
