@@ -792,8 +792,14 @@ pocketcqrs schema verify <document.json|manifest-dir> [--functions dir]
 pocketcqrs schema link send <sender.json> --architecture <links.json> --out <messages.json>
 pocketcqrs schema link receive <receiver.json> --architecture <links.json> --in <messages.json>
     [--edge id]... [--system id]... [--functions dir] [--lang js|go] [--pocketcqrs dir]
+pocketcqrs schema openapi <document.json|manifest-dir> [--out file] [--lang js|go]
+    [--aggregate <elementId>=<name>]...
 pocketcqrs schema export <document.json>
 ```
+
+`openapi` describes the generated program's commands and reads as an OpenAPI
+("Swagger") document, to standard output or `--out`, which it replaces: see
+[the guide](../schema.md#describe-its-api-openapi-swagger).
 
 `link` tests the links between two systems in code only: see
 [the guide](../schema.md#test-a-link-between-two-systems).

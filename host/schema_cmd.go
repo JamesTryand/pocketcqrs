@@ -289,6 +289,7 @@ func newSchemaCommand(c *components) *cobra.Command {
 	cmd.AddCommand(newSchemaImportCommand())
 	cmd.AddCommand(newSchemaVerifyCommand())
 	cmd.AddCommand(newSchemaLinkCommand())
+	cmd.AddCommand(newSchemaOpenAPICommand())
 
 	exp := &cobra.Command{
 		Use:   "export <document.json>",

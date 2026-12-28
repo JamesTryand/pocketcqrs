@@ -437,10 +437,6 @@ model's `2026-09-15` or the same instant. So the Go check can find what the
 JS dry run can't: a model's null that a PocketBase number field holds as 0,
 say (`sumOfItems` before every item is converted).
 
-Event **types** are the assertion; example `data` is reported but does not
-fail a scenario, because the source schema is explicit that scenario data is
-not cross-checked against declared fields.
-
 ### Test a link between two systems
 
 `schema link` tests an internal edge of a coordinating document in code only:
@@ -469,6 +465,26 @@ sends, so the other end may be a dotnetcqrs system (`dotnetcqrs-codegen link`).
 
 A coordinating document doesn't say which messages an installation routes where,
 so a receiver is given every message of the edge's event.
+
+### Describe its API (OpenAPI, "Swagger")
+
+`schema openapi` writes what a client can send and read as an OpenAPI 3.1 document, for Swagger UI, a client
+generator or a person (v0.46.0):
+
+```sh
+pocketcqrs schema openapi model.eventmodel.json --lang go --out openapi.json
+```
+
+- **Each command** is a `POST` on [the gateway](reference/gateway.md#commands): its fields, who may send it, what it
+  records, and its refusals (the generated ones, `refuseWhen`'s, and those its `error` scenarios show). The examples are
+  the document's accepted scenarios. A command only an automation sends says so.
+- **Each read model** is read as `--lang` generates it: `go` is the `/api/cqrs/rm/` route, its search by body and its live
+  stream; `js` (the default) is PocketBase's record API.
+- **What it can't know:** a refusal decided in hand-written code is there only when an `error` scenario shows it, and
+  its status is then given as `400`. It names no server. It describes the generated program: a page or service in front
+  of it has an API of its own, and the platform's own routes (administration, erasure) are in the gateway reference.
+
+It is made from the model, so write it again when the model changes; the same model always gives the same file.
 
 ### Field types
 

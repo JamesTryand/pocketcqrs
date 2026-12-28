@@ -11,6 +11,9 @@ is no privileged inside track: `pocketcqrs-dashboard` is deliberately built
 as an ordinary external consumer, importing no pocketcqrs package, so any
 pattern it uses is available to you.
 
+Writing a client? `pocketcqrs schema openapi` describes a model's commands and
+reads as an OpenAPI ("Swagger") document: [the guide](schema.md#describe-its-api-openapi-swagger).
+
 Two things shape every deployment decision below:
 
 - **The command API is the only write path.** Guarded collections reject

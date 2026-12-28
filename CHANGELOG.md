@@ -3,6 +3,18 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.46.0 — a model's API as OpenAPI
+
+### Added
+
+- **`schema openapi`** writes a model's commands and reads as an OpenAPI 3.1 ("Swagger") document: each command's fields,
+  who may send it, its refusals and its examples from the scenarios, and each read model as the JS or the Go target serves
+  it. It reads the model alone, changes nothing in it, and names no server. `emschema.OpenAPI` is the same from Go.
+
+### Fixed
+
+- `docs/schema.md` still said a scenario's event data does not fail it; since v0.38.0 it does.
+
 ## v0.45.0 — a row named by several fields (schema 6.7.0)
 
 ### Added

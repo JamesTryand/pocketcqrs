@@ -153,13 +153,15 @@ func Run(opts Options) {
 		}
 		return
 	}
-	if len(os.Args) > 2 && os.Args[1] == "schema" && (os.Args[2] == "import" || os.Args[2] == "verify" || os.Args[2] == "link") {
+	if len(os.Args) > 2 && os.Args[1] == "schema" && (os.Args[2] == "import" || os.Args[2] == "verify" || os.Args[2] == "link" || os.Args[2] == "openapi") {
 		ic := newSchemaImportCommand()
 		switch os.Args[2] {
 		case "verify":
 			ic = newSchemaVerifyCommand()
 		case "link":
 			ic = newSchemaLinkCommand()
+		case "openapi":
+			ic = newSchemaOpenAPICommand()
 		}
 		ic.SetArgs(os.Args[3:])
 		if err := ic.Execute(); err != nil {
