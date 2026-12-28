@@ -99,7 +99,8 @@ type Config struct {
 	// back to today's behavior. See actorMeta.
 	//
 	// A record in this collection with an empty "name" field degrades to
-	// the raw record id as its actor -- deliberately, not silently: it
+	// the raw record id as its actor (with SubjectField set,
+	// "<collection>:<record id>") -- deliberately, not silently: it
 	// still authenticates and its command still applies, it just won't
 	// get the "extcall:" label or ReactorFlows visibility until "name" is
 	// set. Provisioning tooling (pocketcqrs-extensions' planned Phase 6
@@ -158,7 +159,8 @@ const ErasureRefused = "erasure commands are refused until the host wires an Aut
 // Unless AllowAnonymous is set, a valid PocketBase record or superuser auth
 // token is required; the authenticated record is stamped into every
 // resulting event's metadata as {"actor": ..., "actorCollection": ...} —
-// actor is the record's Config.SubjectField, or its raw id without one,
+// actor is what the record's Config.SubjectField holds ("<collection>:<record id>"
+// where it holds nothing), or the raw id where no field is named,
 // except for a caller Config.ExternalCallerCollection recognizes, which gets
 // "extcall:<name>" instead (see actorMeta). That same recognized caller may also supply
 // Causation-Id/Correlation-Id request headers, merged into the resulting
@@ -601,7 +603,7 @@ func actorMeta(re *core.RequestEvent, cfg Config) map[string]any {
 		if name := re.Auth.GetString("name"); name != "" {
 			actor = "extcall:" + name
 		}
-		// name == "" falls through with actor still the record's id --
+		// name == "" falls through with actor still the one set above --
 		// deliberate degradation, not a silent failure to derive it. See
 		// Config.ExternalCallerCollection's doc comment.
 	}

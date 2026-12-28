@@ -148,7 +148,8 @@ Side effects belong to downstream consumers.
 ### The calling actor: `Command.Actor` / `Command.Now`
 
 `cmd.Actor` is the authenticated caller's id: their PocketBase auth record's, or
-what its `--cqrsSubjectField` holds where the deployment names one (empty for an
+what its `--cqrsSubjectField` holds where the deployment names one (then
+`<collection>:<record id>` for a caller whose record has none; empty for an
 anonymous or meta-less call); `cmd.Now` is the same stamped timestamp
 the registry records into the produced events' metadata — both populated by
 `Register[S]` from the `meta` map `HandleWithMeta`/the gateway supply,

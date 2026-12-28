@@ -633,7 +633,7 @@ type Event struct {
 }
 
 // Actor reports who caused the event, from the envelope metadata
-// ("reactor:<name>" for reactions, an auth record id for commands). Returns
+// ("reactor:<name>" for reactions, the caller's id for commands). Returns
 // "" when the metadata carries no actor. html/template cannot index into
 // raw JSON, so pages call this rather than reaching into Metadata.
 func (e Event) Actor() string {
