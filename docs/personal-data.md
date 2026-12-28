@@ -120,6 +120,8 @@ A `match` filter (schema 3.1.0) makes a field searchable by a query param. Index
 - **`prefix` over personal data** is only as private as access to the facade's `hmac` endpoint:
   anyone who can call it can confirm a guessed first few characters and extend the guess.
 - **Limits.** A search matching more than 1000 rows is a `400`: narrow it.
+- **Not with `rowKeyField`.** The index of a personal field is kept by stream, so a read model that names its rows by
+  event fields is refused a search over personal data.
 
 ## Wiring a host
 

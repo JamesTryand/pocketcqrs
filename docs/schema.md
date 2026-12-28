@@ -241,7 +241,8 @@ event, in place of the event's stream, so one stream's events can update many
 rows (a grant round closing with an award per recipient). Every event the read model is
 built from or removed by must carry it, or the import is refused; at run time
 an event without it stops the projection rather than write a row keyed by
-nothing.
+nothing. A read model with a `rowKeyField` may not search personal data: that
+index is kept by stream.
 
 It may list several fields (6.7.0) that name the row together, such as a
 member and a book: two members can list the same book, and what one does never
