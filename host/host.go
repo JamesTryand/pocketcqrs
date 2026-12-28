@@ -44,6 +44,7 @@ import (
 	"github.com/jamestryand/pocketcqrs/projections"
 	"github.com/jamestryand/pocketcqrs/reactors"
 	"github.com/jamestryand/pocketcqrs/roles"
+	"github.com/jamestryand/pocketcqrs/signin"
 	"github.com/jamestryand/pocketcqrs/telemetry"
 	"github.com/jamestryand/pocketcqrs/telemetry/natstransport"
 	"github.com/jamestryand/pocketcqrs/users"
@@ -255,6 +256,17 @@ func Run(opts Options) {
 		"the auth-record field holding a caller's role; users may not set it on themselves")
 	app.RootCmd.PersistentFlags().StringVar(&subjectField, "cqrsSubjectField", "",
 		"the auth-record field holding a caller's data-subject id (empty: the record's own id); users may not set it on themselves")
+
+	// A frontend signs the person in, at the deployment's own sign-in server,
+	// and passes that sign-in on (the signin package). Which server is the
+	// deployment's to say: never the model's, never the generator's.
+	var signIn signin.Config
+	app.RootCmd.PersistentFlags().StringVar(&signIn.Issuer, "cqrsSignInIssuer", "",
+		"an OpenID Connect server whose access tokens sign a caller in here, passed on by a frontend: its issuer, exactly as its tokens name it")
+	app.RootCmd.PersistentFlags().StringSliceVar(&signIn.Audiences, "cqrsSignInAudience", nil,
+		"the application those tokens must be for (a frontend's client id); repeatable. Required with --cqrsSignInIssuer")
+	app.RootCmd.PersistentFlags().StringVar(&signIn.Role, "cqrsSignInRole", "",
+		"the role everyone who signs in that way has; no role in the token counts. Required with --cqrsSignInIssuer")
 
 	var schemaDefaultRule string
 	app.RootCmd.PersistentFlags().StringVar(
@@ -696,6 +708,15 @@ func Run(opts Options) {
 		log.Printf("warning: --cqrsIdempotencyRetention=%s is shorter than the gateway contract's 7 days: a redelivery after it is decided again", idempotencyRetention)
 	}
 
+	var signIns *signin.Verifier
+	if signIn.Configured() {
+		signIn.RoleField, signIn.SubjectField = roleField, subjectField
+		v, err := signin.New(signIn)
+		if err != nil {
+			log.Fatalf("invalid flags (--cqrsSignInIssuer, --cqrsSignInAudience, --cqrsSignInRole): %v", err)
+		}
+		signIns = v
+	}
 	if forwardAuth && masterAddr == "" {
 		log.Fatal("invalid flags: --cqrsForwardAuth requires --cqrsMasterAddr")
 	}
@@ -792,6 +813,11 @@ func Run(opts Options) {
 		}
 		if err := users.LockFields(e.App, roleField, subjectField); err != nil {
 			return err
+		}
+		if signIns != nil {
+			if err := signIns.EnsureCollection(e.App); err != nil {
+				return err
+			}
 		}
 
 		// event store (source of truth), next to PocketBase's data.db by
@@ -1221,6 +1247,10 @@ func Run(opts Options) {
 		// the master), so it is registered unconditionally; the verifying
 		// middleware only exists where there is a verifier
 		authverify.RegisterEndpoint(e, c.Verifier)
+		if signIns != nil {
+			// first: a node checks these itself, and asks no master
+			signin.Register(e, signIns)
+		}
 		if c.Verifier != nil {
 			authverify.Register(e, c.Verifier)
 		}

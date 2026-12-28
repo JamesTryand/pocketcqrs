@@ -153,6 +153,9 @@ The dashboard's flow is the one to copy:
 3. Send it as the `Authorization` header on every backend call, and treat a
    `401`/`403` as "session expired" — clear the cookie and re-prompt.
 
+**A frontend for people** that signs them in at an OpenID Connect server of your own passes their access token on instead:
+see [Signed in elsewhere](reference/cli.md#signed-in-elsewhere-passed-on-by-a-frontend).
+
 For unattended consumers (a read-model sink, a batch job), authenticate the
 same way at startup and re-authenticate on the first `401`, rather than
 holding a token indefinitely.

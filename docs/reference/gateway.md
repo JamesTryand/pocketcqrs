@@ -12,7 +12,8 @@ POST /api/cqrs/{aggregate}/{id}/{command}
 Body: the command payload as JSON (may be empty; defaults to `{}`).
 
 **Auth**: a PocketBase record or superuser token is required unless
-`--cqrsAllowAnonymous`, in `Authorization`, with or without `Bearer `. The authenticated record is stamped into every
+`--cqrsAllowAnonymous`, in `Authorization`, with or without `Bearer `; or a sign-in server's access token, where the
+deployment names one ([Signed in elsewhere](cli.md#signed-in-elsewhere-passed-on-by-a-frontend)). The authenticated record is stamped into every
 resulting event's metadata:
 
 ```json

@@ -19,6 +19,9 @@ PocketCQRS flags (persistent, on every command):
 | `--cqrsExternalCallerCollection` | *(none)* | name of a PocketBase auth collection whose authenticated records are external service integrations (e.g. `pocketcqrs-extensions`' `extcaller`), not end users or reactors — see [the Go guide](../go-guide.md) for the `"extcall:<name>"` actor shape this produces |
 | `--cqrsRoleField` | `role` | the auth-record field holding a caller's role, which read models' access rules read (`@request.auth.role`). The `users` collection refuses it on self-registration and on a user's own update: only a superuser, or a command handled server-side, sets it. Match `schema import --roleField` |
 | `--cqrsSubjectField` | *(none: the record's `id`)* | the auth-record field holding a caller's data-subject id (`selfAccess`, `grantsAccess`). Locked on `users` the same way. Match `schema import --subjectField` |
+| `--cqrsSignInIssuer` | *(none)* | an OpenID Connect server whose access tokens sign a caller in here, passed on by a frontend: its issuer, exactly as its tokens name it, `https` (see [Signed in elsewhere](#signed-in-elsewhere-passed-on-by-a-frontend)) |
+| `--cqrsSignInAudience` | *(none)* | the application those tokens must be for: a frontend's client id. Repeatable. Required with the issuer |
+| `--cqrsSignInRole` | *(none)* | the role everyone who signs in that way has. Required with the issuer |
 | `--cqrsSchemaDefaultRule` | *(none, = `public`)* | default `ListRule`/`ViewRule` for newly created `//@schema` collections: `public`, `authenticated`, or a raw PocketBase rule expression. A [`//@rule <collection> <value>`](directives.md#rule-collection-value) directive overrides this per collection. Writes stay write-guarded either way. Existing collections follow the declared rule on every boot and reload |
 | `--cqrsSelfAddr` | `127.0.0.1:8090` | this node's own `--http` listen address, used only for the Microsoft/Entra sign-in callback's internal exchange call (see below). Must match `--http` (or wherever this node actually listens) for that flow to work — an explicit, operator-supplied value, deliberately not derived from the incoming request |
 
@@ -502,6 +505,46 @@ is ANDed onto whatever rule your app set (a superuser-only rule stays as it
 is). Read models' access rules read those fields from the caller's auth
 record, so without this a user could register as, or promote themselves to,
 any role. Set them as a superuser or from a command handled server-side.
+
+#### Signed in elsewhere, passed on by a frontend
+
+For a frontend that is a program of its own, and signs people in at an OpenID
+Connect server (Authentik, Keycloak and the like). It sends the server's access
+token as the bearer token of each request it makes for them, and several
+programs can take the same sign-in:
+
+```sh
+pocketcqrs serve \
+  --cqrsSignInIssuer=https://signin.example/application/o/the-app/ \
+  --cqrsSignInAudience=the-app \
+  --cqrsSignInRole=member
+```
+
+- **What is checked:** the signature, with the keys the issuer publishes
+  (public-key methods only); the issuer; that the token is for a named audience;
+  that it has not run out. The server must therefore issue its access tokens as
+  signed JWTs. A token under which somebody acts for another person (`act`) is
+  refused. One that does not hold is as no token: `401` where a caller is needed.
+- **Who the caller is:** `signin-` and 32 hexadecimal digits, made from the issuer
+  and the token's subject (`signin.CallerID`). It is the event's `actor`, and what
+  an owner is compared with, so it is in your events for good. **A new issuer
+  address, or subjects made another way, makes everyone somebody else:** settle
+  both before real people sign in. (Authentik's issuer has the application's
+  name in it, by default.)
+- **What they may do:** the one role you name. No role, group, name or address in
+  the token is read.
+- **What is kept:** a row in the auth collection `outside_users`, the id and the
+  role, because access rules (`@request.auth.role`) look the caller up. Nobody can
+  register or sign in there, and no token of this program's is issued for it.
+- **When a sign-in ends,** so does a read opened with it: a view being followed
+  closes, and the frontend opens it again with the next token. PocketBase's own
+  realtime (`/api/realtime`) does not do that.
+- **The server being down** does not stop this program starting. Its keys are kept
+  for an hour, and up to a day when they cannot be read again; without them the
+  answer is `503`, and this program's own accounts go on working.
+- **Several nodes:** give each the same three flags. Each checks for itself.
+
+The model says none of this, and nothing generated changes with it.
 
 #### Microsoft/Entra sign-in
 

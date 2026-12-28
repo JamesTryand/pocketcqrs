@@ -3,6 +3,19 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.47.0 — a sign-in passed on by a frontend
+
+### Added
+
+- **`--cqrsSignInIssuer`, `--cqrsSignInAudience`, `--cqrsSignInRole`** (package `signin`): a program takes the access token of an
+  OpenID Connect server its deployment names, so a frontend can sign a person in once and act for them in several programs.
+  The caller has a lasting id of their own and the one role named; nothing else in the token is read. Without the flags
+  nothing changes. `docs/reference/cli.md`, "Signed in elsewhere, passed on by a frontend".
+
+### Changed
+
+- `schema openapi` says that the token may be a sign-in server's. It names none: which server is the deployment's to say.
+
 ## v0.46.0 — a model's API as OpenAPI
 
 ### Added

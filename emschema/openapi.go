@@ -70,7 +70,7 @@ func OpenAPI(doc *Document, mapped *Mapped, opts Options, lang string) ([]byte, 
 		{"paths", append(paths, reads...)},
 		{"components", object{
 			{"securitySchemes", object{{"token", object{{"type", "http"}, {"scheme", "bearer"},
-				{"description", "The signed-in caller's own token."}}}}},
+				{"description", "The signed-in caller's own token: one this program issued or, where its deployment names a sign-in server, that server's access token."}}}}},
 			{"parameters", object{{"IdempotencyKey", object{
 				{"name", "Idempotency-Key"}, {"in", "header"}, {"required", false},
 				{"description", "Your own key for this request. Once a request with it has been accepted, " +
