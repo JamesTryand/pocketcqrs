@@ -1086,16 +1086,73 @@ func (m *mapper) mapRowsPerListItem(id string, rm ReadModel) *scaffold.RowsPerLi
 // mapRowKeyField carries rowKeyField (schema 3.14.0) through. Every event
 // the read model is built from or removed by must carry it: one that
 // doesn't could name no row.
-func (m *mapper) mapRowKeyField(id string, rm ReadModel) string {
-	if rm.RowKeyField == "" {
-		return ""
+func (m *mapper) mapRowKeyField(id string, rm ReadModel) scaffold.RowKey {
+	if len(rm.RowKeyField) == 0 {
+		return nil
 	}
-	for _, evID := range append(append([]string{}, rm.BuiltFromEventIDs...), rm.RemovedByEventIDs...) {
-		if !hasField(m.doc.Events[evID].Fields, rm.RowKeyField) {
-			m.rep.errorf("read model %q: rowKeyField %q is not a field of event %q", id, rm.RowKeyField, evID)
+	evIDs := dedupeIDs(append(append([]string{}, rm.BuiltFromEventIDs...), rm.RemovedByEventIDs...))
+	var out scaffold.RowKey
+	for _, name := range rm.RowKeyField {
+		out = append(out, scaffold.SanitizeName(name))
+		for _, evID := range evIDs {
+			f, ok := docField(m.doc.Events[evID].Fields, name)
+			if !ok {
+				m.rep.errorf("read model %q: rowKeyField %q is not a field of event %q", id, name, evID)
+			} else if len(rm.RowKeyField) > 1 && (f.Optional || f.PII || cardinality(f) != "single") {
+				m.rep.errorf("read model %q: rowKeyField %q must be one plain value on event %q, always there: it names the row", id, name, evID)
+			}
 		}
 	}
-	return scaffold.SanitizeName(rm.RowKeyField)
+	for _, f := range rm.Filters {
+		if own, ok := docField(rm.Fields, f.Field); ok && own.PII && f.Kind != FilterDateRange {
+			m.rep.errorf("read model %q: filter %q searches personal data, whose index is kept by stream: not with rowKeyField", id, f.Param)
+		}
+	}
+	if len(rm.RowKeyField) > 1 {
+		m.checkJoinedRowKey(id, rm, evIDs)
+	}
+	return out
+}
+
+// checkJoinedRowKey: the joined key of several fields (schema 6.7.0) is made by
+// the read model, so it needs a field of its own to hold it, and nothing that
+// finds a row by one field of an event can find it.
+func (m *mapper) checkJoinedRowKey(id string, rm ReadModel, evIDs []string) {
+	key := idField(rm.Fields)
+	if key == "" {
+		m.rep.errorf("read model %q: rowKeyField lists several fields, so mark the field that holds them joined with idAttribute: true", id)
+		return
+	}
+	if f, _ := docField(rm.Fields, key); f.Type != "string" || cardinality(f) != "single" {
+		m.rep.errorf("read model %q: %q holds the joined row key, so it must be a single string", id, key)
+	}
+	if slices.Contains(rm.RowKeyField, key) {
+		m.rep.errorf("read model %q: %q can't be both the joined row key and one of the fields joined", id, key)
+	} else {
+		for _, evID := range evIDs {
+			if hasField(m.doc.Events[evID].Fields, key) {
+				m.rep.errorf("read model %q: %q holds the joined row key, but event %q carries a field of that name, which would be lost", id, key, evID)
+			}
+		}
+	}
+	for _, f := range rm.Fields {
+		if f.Derivation != nil {
+			switch f.Derivation.Kind {
+			case scaffold.DerivationCount, scaffold.DerivationSum, scaffold.DerivationGroupBy:
+				m.rep.errorf("read model %q: field %q is a %s, which finds its row by one field of an event: not with a rowKeyField of several", id, f.Name, f.Derivation.Kind)
+			}
+		}
+	}
+}
+
+func dedupeIDs(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // mapRemovals carries removedByEventIds through as event types. Each must

@@ -26,6 +26,8 @@ package emschema
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/jamestryand/pocketcqrs/scaffold"
 )
 
 // Document is a whole EventModeling model.
@@ -373,8 +375,9 @@ type ReadModel struct {
 	Public bool `json:"public,omitempty"`
 	// RowKeyField (schema 3.14.0): the field of each event this read model
 	// is built from (and removed by) that names the row it updates, in
-	// place of the event's stream. Every such event must carry it.
-	RowKeyField string `json:"rowKeyField,omitempty"`
+	// place of the event's stream. Every such event must carry it. Several
+	// fields (schema 6.7.0) name the row together.
+	RowKeyField scaffold.RowKey `json:"rowKeyField,omitempty"`
 	// RowsPerListItem (schema 3.16.0): a row per group of a stream's list
 	// items. Not with RowKeyField.
 	RowsPerListItem *RowsPerListItem `json:"rowsPerListItem,omitempty"`

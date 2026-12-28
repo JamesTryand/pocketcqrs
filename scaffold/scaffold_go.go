@@ -721,12 +721,17 @@ func (d Domain) projectionGoShape(pkg string, rm ReadModel) string {
 	if values := byEventValues(rm); len(values) > 0 {
 		src = goByEvent(src, rm, values)
 	}
-	if rm.RowKeyField == "" {
+	if len(rm.RowKeyField) == 0 {
 		return src
 	}
+	several := len(rm.RowKeyField) > 1
 	typeName := ExportName(rm.Collection) + "Projection"
 	src = strings.ReplaceAll(src, "ev.AggregateID", "p.rowKey(ev)")
-	src = strings.Replace(src, "\t\"errors\"\n", "\t\"errors\"\n\t\"strconv\"\n", 1)
+	if several {
+		src = strings.Replace(src, "\t\"github.com/jamestryand/pocketcqrs/events\"\n", "\t\"github.com/jamestryand/pocketcqrs/edges\"\n\t\"github.com/jamestryand/pocketcqrs/events\"\n", 1)
+	} else {
+		src = strings.Replace(src, "\t\"errors\"\n", "\t\"errors\"\n\t\"strconv\"\n", 1)
+	}
 	if !strings.Contains(src, "\"encoding/json\"") {
 		src = strings.Replace(src, "\t\"errors\"\n", "\t\"encoding/json\"\n\t\"errors\"\n", 1)
 	}
@@ -734,7 +739,29 @@ func (d Domain) projectionGoShape(pkg string, rm ReadModel) string {
 	guard := fmt.Sprintf("func (p *%s) Apply(ctx context.Context, ev events.Event) error {\n", typeName)
 	src = strings.Replace(src, guard, guard+fmt.Sprintf(
 		"\tswitch ev.Type {\n\tcase %s:\n\t\tif p.rowKey(ev) == \"\" {\n\t\t\treturn errors.New(\"event \" + ev.Type + \" carries no %s to key its row\")\n\t\t}\n\t}\n",
-		quotedList(dedupe(handled)), rm.RowKeyField), 1)
+		quotedList(dedupe(handled)), strings.Join(rm.RowKeyField, " and ")), 1)
+	if several {
+		return src + fmt.Sprintf(`
+// rowKey is the row an event updates (rowKeyField, schema 6.7.0): its %[2]s,
+// joined so that two different sets of values never make one key. "" when the
+// event doesn't carry them all.
+func (p *%[1]s) rowKey(ev events.Event) string {
+	var data map[string]any
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		return ""
+	}
+	var parts []string
+	for _, name := range []string{%[3]s} {
+		part, err := edges.TargetID(data[name])
+		if err != nil {
+			return ""
+		}
+		parts = append(parts, part)
+	}
+	return edges.JoinTarget(parts)
+}
+`, typeName, strings.Join(rm.RowKeyField, " and "), quotedList(rm.RowKeyField))
+	}
 	return src + fmt.Sprintf(`
 // rowKey is the row an event updates (rowKeyField, schema 3.14.0): its %[2]s,
 // not its stream. "" when the event doesn't carry it.
@@ -751,7 +778,7 @@ func (p *%[1]s) rowKey(ev events.Event) string {
 	}
 	return ""
 }
-`, typeName, rm.RowKeyField)
+`, typeName, rm.RowKeyField[0])
 }
 
 // goByEvent wraps a Go projection's Apply with its byEvent fields (schema
@@ -1584,8 +1611,11 @@ func (d Domain) forEachReactorGo(pkg string, r Reactor) string {
 	fmt.Fprintf(&b, "func %s() reactors.Reactor { return %s{} }\n\n", ctor, typeName)
 	fmt.Fprintf(&b, "var %s = reactors.ForEach{\n", spec)
 	fmt.Fprintf(&b, "\tKey: %q,\n", f.Rows.Key)
-	if f.Rows.RowKeyField != "" {
-		fmt.Fprintf(&b, "\tRowKeyField: %q,\n", f.Rows.RowKeyField)
+	switch keys := f.Rows.RowKeyField; {
+	case len(keys) == 1:
+		fmt.Fprintf(&b, "\tRowKeyField: %q,\n", keys[0])
+	case len(keys) > 1:
+		fmt.Fprintf(&b, "\tRowKeyFields: []string{%s},\n", quotedList(keys))
 	}
 	list := func(name string, v []string) {
 		if len(v) > 0 {

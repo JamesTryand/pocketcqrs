@@ -40,7 +40,7 @@ func validateItemRows(rm ReadModel, collections map[string]bool, add func(string
 		return
 	}
 	rp := rm.RowsPerListItem
-	if rm.RowKeyField != "" {
+	if len(rm.RowKeyField) > 0 {
 		add("read model %q: rowsPerListItem and rowKeyField can't both key its rows", rm.Collection)
 	}
 	if collections[ItemStreams(rm)] {

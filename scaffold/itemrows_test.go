@@ -132,7 +132,7 @@ func TestGoItemRowsRun(t *testing.T) {
 
 func TestItemRowsAreChecked(t *testing.T) {
 	for name, edit := range map[string]func(*ReadModel){
-		"with rowKeyField":     func(rm *ReadModel) { rm.RowKeyField = "deliveryId" },
+		"with rowKeyField":     func(rm *ReadModel) { rm.RowKeyField = RowKey{"deliveryId"} },
 		"listField not a list": func(rm *ReadModel) { rm.RowsPerListItem.ListField = "customerId" },
 		"groupBy not a field":  func(rm *ReadModel) { rm.RowsPerListItem.GroupBy = "ghost" },
 		"sumOfItems on text":   func(rm *ReadModel) { rm.Fields[5].Type = "text" },

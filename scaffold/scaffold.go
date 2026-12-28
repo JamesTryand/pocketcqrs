@@ -268,7 +268,9 @@ type ReadModel struct {
 	// model is built from (and removed by) that names the row it updates,
 	// in place of the event's stream: one stream's events can update many
 	// rows (a ledger's payment per person). Every such event must carry it.
-	RowKeyField string `json:"rowKeyField,omitempty"`
+	// Several fields (schema 6.7.0) name the row together: Key then holds
+	// their values joined, as edges.JoinTarget joins them.
+	RowKeyField RowKey `json:"rowKeyField,omitempty"`
 	// RemovedBy (schema 3.9.0) names the events that each remove the row
 	// they target, the way the read model's other events target it (their
 	// stream). A later event for that stream creates the row again. They
@@ -281,6 +283,36 @@ type ReadModel struct {
 	// hand-written projection (a join across streams, say). Its query route
 	// is generated; its projection is not, only a .example to start from.
 	Hand bool `json:"hand,omitempty"`
+}
+
+// RowKey is the field, or fields, of an event that name a row (rowKeyField).
+// In JSON one field is a bare string and several are an array.
+type RowKey []string
+
+// UnmarshalJSON accepts a bare string or a string array.
+func (k *RowKey) UnmarshalJSON(data []byte) error {
+	var one string
+	if err := json.Unmarshal(data, &one); err == nil {
+		*k = nil
+		if one != "" {
+			*k = RowKey{one}
+		}
+		return nil
+	}
+	var several []string
+	if err := json.Unmarshal(data, &several); err != nil {
+		return fmt.Errorf("rowKeyField must be a string or an array of strings: %w", err)
+	}
+	*k = several
+	return nil
+}
+
+// MarshalJSON writes one field as a bare string, as it was read.
+func (k RowKey) MarshalJSON() ([]byte, error) {
+	if len(k) == 1 {
+		return json.Marshal(k[0])
+	}
+	return json.Marshal([]string(k))
 }
 
 // ReadModelScope declares how one query param resolves to a set of this
@@ -1003,10 +1035,28 @@ function project(event) {
 }
 `, literal, removals)
 	}
-	if rm.RowKeyField == "" {
+	if len(rm.RowKeyField) == 0 {
 		return src
 	}
-	field, _ := json.Marshal(rm.RowKeyField)
+	if len(rm.RowKeyField) > 1 {
+		fields, _ := json.Marshal(rm.RowKeyField)
+		return strings.ReplaceAll(src, "event.aggregateId", "rowKeyOf(event)") + fmt.Sprintf(`
+// rowKeyField (schema 6.7.0): several fields of each event name the row it
+// updates, joined so that two different sets of values never make one key.
+// An event without one of them can name no row, so it stops the projection
+// loudly.
+function rowKeyOf(event) {
+  return %s.map(function (name) {
+    var part = (event.data || {})[name];
+    if (part === undefined || part === null || part === '') {
+      throw new Error('event ' + event.type + ' carries no ' + name + ' to key its row');
+    }
+    return String(part).replace(/%%/g, '%%25').replace(/:/g, '%%3A');
+  }).join(':');
+}
+`, fields)
+	}
+	field, _ := json.Marshal(rm.RowKeyField[0])
 	return strings.ReplaceAll(src, "event.aggregateId", "rowKeyOf(event)") + fmt.Sprintf(`
 // rowKeyField (schema 3.14.0): each event names the row it updates. An
 // event without it can name no row, so it stops the projection loudly

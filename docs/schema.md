@@ -243,6 +243,15 @@ built from or removed by must carry it, or the import is refused; at run time
 an event without it stops the projection rather than write a row keyed by
 nothing.
 
+It may list several fields (6.7.0) that name the row together, such as a
+member and a book: two members can list the same book, and what one does never
+reaches the other's row. The read model marks a field of its own with
+`idAttribute` to hold the key, which is the values joined by `:` in the order
+listed (`%` written `%25`, `:` written `%3A`); the parts stay ordinary fields.
+No event may carry a field of the key's name, each part must always be there
+and plain, and the read model may have no `count`, `sum` or `groupBy`, which
+find a row by one field.
+
 ### A field set by event
 
 A `byEvent` derivation (3.16.0) sets a field to a literal per event: a status

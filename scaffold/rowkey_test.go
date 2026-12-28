@@ -18,11 +18,11 @@ func grantRoundDomain() Domain {
 			{Name: "Reverse", Fields: []Field{{Name: "awardId", Type: "text"}}, Events: []Event{reversed}},
 		},
 		ReadModels: []ReadModel{
-			{Collection: "awards", Key: "awardId", RowKeyField: "awardId",
+			{Collection: "awards", Key: "awardId", RowKeyField: RowKey{"awardId"},
 				Fields:    []Field{{Name: "amount", Type: "number"}},
 				On:        []string{"GrantAwarded", "AwardReversed"},
 				RemovedBy: []string{"AwardReversed"}},
-			{Collection: "flags", Key: "awardId", RowKeyField: "awardId",
+			{Collection: "flags", Key: "awardId", RowKeyField: RowKey{"awardId"},
 				Fields: []Field{{Name: "reversed", Type: "bool", Derivation: &FieldDerivation{
 					Kind: DerivationToggle, OnEventIDs: []string{"AwardReversed"}, OffEventIDs: []string{"GrantAwarded"}}}},
 				On: []string{"GrantAwarded", "AwardReversed"}},
@@ -43,4 +43,15 @@ func TestGoRowKeyFieldCompiles(t *testing.T) {
 		}
 	}
 	runGeneratedGo(t, grantRoundDomain(), "package grantRound\n")
+}
+
+// The same with a row named by two fields (schema 6.7.0).
+func TestGoRowKeyOfSeveralFieldsCompiles(t *testing.T) {
+	d := grantRoundDomain()
+	for i := range d.ReadModels {
+		d.ReadModels[i].Key, d.ReadModels[i].RowKeyField = "rowId", RowKey{"awardId", "amount"}
+	}
+	d.Commands[1].Fields = d.Commands[0].Fields
+	d.Commands[1].Events[0].Fields = d.Commands[0].Fields
+	runGeneratedGo(t, d, "package grantRound\n")
 }

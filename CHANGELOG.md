@@ -3,6 +3,21 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased
+
+### Added
+
+- **A row named by several fields (schema 6.7.0), JS and Go.** A read model's `rowKeyField` may list fields that name a row
+  together, such as a member and a book, so one stream's events never reach another's row. The key is their values joined as
+  `edges.JoinTarget` joins them, in the read model's own `idAttribute` field. One field generates what it did.
+  - `reactors.ForEach` gains `RowKeyFields`. `scaffold.ReadModel.RowKeyField` is now a `scaffold.RowKey`, a list (in JSON one
+    field is still a bare string).
+
+### Fixed
+
+- **A search over personal data is refused beside `rowKeyField`.** The search index is kept by stream, so with many rows on one
+  stream each row's entries replaced the last one's, and a search missed rows. dotnetcqrs already refused it.
+
 ## v0.44.0 — a stream continued by another, its state brought forward (schema 6.6.0)
 
 ### Added

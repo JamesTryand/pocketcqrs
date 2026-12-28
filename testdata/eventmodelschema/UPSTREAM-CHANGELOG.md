@@ -3,6 +3,15 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## 6.7.0 — a row named by several fields
+
+Additive: every 6.6.x document is a 6.7.0 document.
+
+- **`readModel.rowKeyField` may list several fields** that name a row together, such as a member and a book. The row's
+  `idAttribute` field holds their values joined, as a coordinating document joins a target id (`%` written `%25`, `:` written
+  `%3A`, joined by `:` in the order listed). One field means what it did.
+- Example: `schema/examples/several-key-fields.json`.
+
 ## 6.6.0 — a stream continued by another, its state brought forward
 
 Additive: every 6.5.x document is a 6.6.0 document.

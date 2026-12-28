@@ -18,7 +18,7 @@ import (
 func (m *mapper) warnRowsUnderAnothersID() {
 	for _, id := range sortedKeys(m.doc.ReadModels) {
 		rm := m.doc.ReadModels[id]
-		if rm.RowKeyField != "" || rm.RowsPerListItem != nil || rm.Projection == ProjectionHand {
+		if len(rm.RowKeyField) > 0 || rm.RowsPerListItem != nil || rm.Projection == ProjectionHand {
 			continue
 		}
 		key := idField(rm.Fields)

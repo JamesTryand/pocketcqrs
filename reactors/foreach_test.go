@@ -103,3 +103,24 @@ func TestForEachRowKeyField(t *testing.T) {
 		t.Error("an event that names no row must be an error")
 	}
 }
+
+// Several fields name the row together (schema 6.7.0): two rows that share one
+// of them are two rows, and an event without one of them is an error.
+func TestForEachRowKeyFields(t *testing.T) {
+	f := ForEach{Key: "heldId", RowKeyFields: []string{"hall", "seat"}, Events: []string{"SeatHeld", "SeatFreed"},
+		Copies: []string{"SeatHeld"}, Removes: []string{"SeatFreed"}, Fields: []string{"show"}, Match: [][2]string{{"show", "show"}},
+		Aggregate: "seat", ID: "heldId", Command: "FreeSeat"}
+	trigger := events.Event{Type: "ShowCancelled", Data: json.RawMessage(`{"show":7}`)}
+	got, err := f.Reactions(trigger, []events.Event{
+		{Type: "SeatHeld", Data: json.RawMessage(`{"hall":"north","seat":"a1","show":7}`)},
+		{Type: "SeatHeld", Data: json.RawMessage(`{"hall":"south","seat":"a1","show":7}`)},
+		{Type: "SeatHeld", Data: json.RawMessage(`{"hall":"south:a","seat":"1","show":7}`)},
+		{Type: "SeatFreed", Data: json.RawMessage(`{"hall":"north","seat":"a1"}`)},
+	})
+	if err != nil || len(got) != 2 || got[0].ID != "south%3Aa:1" || got[1].ID != "south:a1" {
+		t.Errorf("want south%%3Aa:1 then south:a1, got %+v %v", got, err)
+	}
+	if _, err := f.Reactions(trigger, []events.Event{{Type: "SeatHeld", Data: json.RawMessage(`{"hall":"north","show":7}`)}}); err == nil {
+		t.Error("an event that names no row must be an error")
+	}
+}

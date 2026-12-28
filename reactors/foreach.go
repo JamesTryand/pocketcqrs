@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/jamestryand/pocketcqrs/decider"
+	"github.com/jamestryand/pocketcqrs/edges"
 	"github.com/jamestryand/pocketcqrs/events"
 )
 
@@ -68,6 +69,9 @@ type ForEach struct {
 	// Key is the field holding a row's key; RowKeyField the event field that
 	// names the row, or "" for the event's own stream.
 	Key, RowKeyField string
+	// RowKeyFields are the event fields that name the row together, in place
+	// of RowKeyField (schema 6.7.0): the row's key is their values joined.
+	RowKeyFields []string
 	// Events are every event type the rows are made of; Copies those whose
 	// fields are copied onto the row, Removes those that remove it, and Sets
 	// the literals an event sets, by type and field.
@@ -145,6 +149,15 @@ func (f ForEach) rows(history []events.Event) (map[string]row, error) {
 			if key, err = text(data[f.RowKeyField]); err != nil || key == "" {
 				return nil, fmt.Errorf("event %s carries no %s to key its row", ev.Type, f.RowKeyField)
 			}
+		}
+		if len(f.RowKeyFields) > 0 {
+			parts := make([]string, len(f.RowKeyFields))
+			for i, name := range f.RowKeyFields {
+				if parts[i], err = text(data[name]); err != nil || parts[i] == "" {
+					return nil, fmt.Errorf("event %s carries no %s to key its row", ev.Type, name)
+				}
+			}
+			key = edges.JoinTarget(parts)
 		}
 		if removes {
 			delete(rows, key)
