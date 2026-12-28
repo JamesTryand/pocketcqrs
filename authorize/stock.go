@@ -5,6 +5,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/jamestryand/pocketcqrs/caller"
 	"github.com/jamestryand/pocketcqrs/cmdauth"
 	"github.com/jamestryand/pocketcqrs/gateway"
 	"github.com/jamestryand/pocketcqrs/pii"
@@ -58,27 +59,8 @@ type StockConfig struct {
 // as ErasureRequest says (nil admits no one), and any other dataSubject
 // command is SubjectCommand's to decide (nil refuses it).
 func StockWith(cfg StockConfig) func(re *core.RequestEvent, aggregate, command, id string, payload []byte) (bool, error) {
-	roleField := cfg.RoleField
-	if roleField == "" {
-		roleField = "role"
-	}
-	subjectField := cfg.SubjectField
+	who := caller.Names{RoleField: cfg.RoleField, SubjectField: cfg.SubjectField}
 	erasureWired := cfg.ErasureRequest != nil || cfg.SubjectCommand != nil
-	ownRole := func(auth *core.Record) string {
-		if auth == nil {
-			return ""
-		}
-		return auth.GetString(roleField)
-	}
-	ownSubjectID := func(auth *core.Record) string {
-		if auth == nil {
-			return ""
-		}
-		if subjectField != "" {
-			return auth.GetString(subjectField)
-		}
-		return auth.Id
-	}
 	return func(re *core.RequestEvent, aggregate, command, id string, payload []byte) (bool, error) {
 		superuser := re.Auth != nil && re.Auth.IsSuperuser()
 		if strings.EqualFold(aggregate, pii.SubjectAggregate) {
@@ -94,7 +76,7 @@ func StockWith(cfg StockConfig) func(re *core.RequestEvent, aggregate, command, 
 				}
 				return cfg.SubjectCommand(re, command, id, payload)
 			}
-			a := &Authorizer{ErasureRequest: cfg.ErasureRequest, ResolveOwnRole: ownRole, ResolveOwnSubjectID: ownSubjectID}
+			a := &Authorizer{ErasureRequest: cfg.ErasureRequest, ResolveOwnRole: who.Role, ResolveOwnSubjectID: who.Subject}
 			return a.Authorize(re.App, pii.SubjectAggregate, command, id, payload, re.Auth)
 		}
 		if superuser {
@@ -118,7 +100,7 @@ func StockWith(cfg StockConfig) func(re *core.RequestEvent, aggregate, command, 
 		// a command name means, and one that reads it loosely must not let
 		// "openticket" past the check "OpenTicket" declares.
 		aggregate, command = canonical(policies, aggregate, command)
-		a := &Authorizer{Policies: policies, ResolveOwnRole: ownRole, ResolveOwnSubjectID: ownSubjectID}
+		a := &Authorizer{Policies: policies, ResolveOwnRole: who.Role, ResolveOwnSubjectID: who.Subject}
 		return a.Authorize(re.App, aggregate, command, id, payload, re.Auth)
 	}
 }

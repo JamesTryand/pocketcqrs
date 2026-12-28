@@ -11,7 +11,7 @@ import (
 	"github.com/jamestryand/pocketcqrs/pii"
 )
 
-func caller(collection, role string) *core.Record {
+func signedIn(collection, role string) *core.Record {
 	c := core.NewAuthCollection(collection)
 	c.Fields.Add(&core.TextField{Name: "role"})
 	r := core.NewRecord(c)
@@ -32,11 +32,11 @@ var openNeedsOperator = map[cmdauth.Key]cmdauth.Policy{
 
 func TestStockAllowsWhatNoPolicyNames(t *testing.T) {
 	hook := stockHook(openNeedsOperator)
-	ok, err := hook(&core.RequestEvent{Auth: caller("users", "")}, "ticket", "CloseTicket", "t1", nil)
+	ok, err := hook(&core.RequestEvent{Auth: signedIn("users", "")}, "ticket", "CloseTicket", "t1", nil)
 	if !ok || err != nil {
 		t.Fatalf("an undeclared command must be allowed, got %v %v", ok, err)
 	}
-	ok, err = stockHook(nil)(&core.RequestEvent{Auth: caller("users", "")}, "ticket", "OpenTicket", "t1", nil)
+	ok, err = stockHook(nil)(&core.RequestEvent{Auth: signedIn("users", "")}, "ticket", "OpenTicket", "t1", nil)
 	if !ok || err != nil {
 		t.Fatalf("with no policies at all every command is allowed, got %v %v", ok, err)
 	}
@@ -44,10 +44,10 @@ func TestStockAllowsWhatNoPolicyNames(t *testing.T) {
 
 func TestStockEnforcesARequiredRole(t *testing.T) {
 	hook := stockHook(openNeedsOperator)
-	if ok, err := hook(&core.RequestEvent{Auth: caller("users", "")}, "ticket", "OpenTicket", "t1", nil); ok || err != nil {
+	if ok, err := hook(&core.RequestEvent{Auth: signedIn("users", "")}, "ticket", "OpenTicket", "t1", nil); ok || err != nil {
 		t.Fatalf("no role: want refused (false, nil), got %v %v", ok, err)
 	}
-	if ok, err := hook(&core.RequestEvent{Auth: caller("users", "operator")}, "ticket", "OpenTicket", "t1", nil); !ok || err != nil {
+	if ok, err := hook(&core.RequestEvent{Auth: signedIn("users", "operator")}, "ticket", "OpenTicket", "t1", nil); !ok || err != nil {
 		t.Fatalf("operator: want allowed, got %v %v", ok, err)
 	}
 	if ok, _ := hook(&core.RequestEvent{}, "ticket", "OpenTicket", "t1", nil); ok {
@@ -59,7 +59,7 @@ func TestStockEnforcesARequiredRole(t *testing.T) {
 func TestStockIgnoresSpelling(t *testing.T) {
 	hook := stockHook(openNeedsOperator)
 	for _, c := range [][2]string{{"ticket", "openticket"}, {"Ticket", "OpenTicket"}, {"TICKET", "OPENTICKET"}} {
-		if ok, _ := hook(&core.RequestEvent{Auth: caller("users", "")}, c[0], c[1], "t1", nil); ok {
+		if ok, _ := hook(&core.RequestEvent{Auth: signedIn("users", "")}, c[0], c[1], "t1", nil); ok {
 			t.Fatalf("%s/%s without the role was allowed", c[0], c[1])
 		}
 	}

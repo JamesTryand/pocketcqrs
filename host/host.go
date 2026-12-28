@@ -1269,6 +1269,7 @@ func Run(opts Options) {
 			// --cqrsMasterAddr automatically.
 			authforward.Register(e, gatewayCfg.Forward)
 		}
+		c.HTTPFns.Callers = h.callers()
 		functions.RegisterHTTPRoutes(e, c.HTTPFns, !gatewayCfg.AllowAnonymous)
 		adminapi.RegisterRoutes(e, c.State, adminapi.Config{FunctionsDir: functionsDir})
 		registerEntraLoginRoutes(e, selfAddr)

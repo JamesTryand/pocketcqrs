@@ -21,6 +21,7 @@ illustrations of what your own Go domain would look like.
 | `projections` | the `Projection` interface and write-guard helper, plus the example `tasks`/`orders` projections (`--tutorial`) |
 | `reactors` | durable event→command mapping (sagas): the generic tier, plus the example fulfillment saga (`--tutorial`) |
 | `gateway` | the command HTTP route |
+| `caller` | who is calling: a signed-in record's role, subject id and actor, worked out in one place |
 | `writeguard` | rejects out-of-band writes on projection-owned collections |
 | `outbound` | the hard-bounded HTTP client behind `$http`; usable from Go too |
 | `functions` | the JS runtime (goja): effects, projections, deciders, schema reconcile, dry-run |
@@ -514,4 +515,4 @@ repository.
 - Registry/store: real `events.Open` on a temp file.
 - Projections/reconcile: `github.com/pocketbase/pocketbase/tests` —
   `tests.NewTestApp()` gives a full app with temp data dirs.
-- Smoke: build `pocketcqrs.exe`, serve against a scratch `--dir`, drive HTTP.
+- Smoke: `go test -tags=smoke ./smoke/...`, in CI and before every release.

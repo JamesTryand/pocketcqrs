@@ -9,6 +9,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/spf13/cobra"
 
+	"github.com/jamestryand/pocketcqrs/caller"
 	"github.com/jamestryand/pocketcqrs/cmdauth"
 	"github.com/jamestryand/pocketcqrs/consumers"
 	"github.com/jamestryand/pocketcqrs/decider"
@@ -183,26 +184,13 @@ func (h *Host) DeclareCommands(doc *emschema.Document) error {
 
 // OwnRole is the caller's role, read as the gateway reads it ("" for none):
 // the same resolver a read route's queryroute.Config.ResolveOwnRole needs.
-func (h *Host) OwnRole(auth *core.Record) string {
-	if auth == nil {
-		return ""
-	}
-	field := h.RoleField
-	if field == "" {
-		field = "role"
-	}
-	return auth.GetString(field)
-}
+func (h *Host) OwnRole(auth *core.Record) string { return h.callers().Role(auth) }
 
 // OwnSubjectID is the caller's own data-subject id ("" for none).
-func (h *Host) OwnSubjectID(auth *core.Record) string {
-	if auth == nil {
-		return ""
-	}
-	if h.SubjectField != "" {
-		return auth.GetString(h.SubjectField)
-	}
-	return auth.Id
+func (h *Host) OwnSubjectID(auth *core.Record) string { return h.callers().Subject(auth) }
+
+func (h *Host) callers() caller.Names {
+	return caller.Names{RoleField: h.RoleField, SubjectField: h.SubjectField}
 }
 
 // WirePII sets up personal data (pii.Wire) the way the bootstrap needs it:

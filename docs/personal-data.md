@@ -192,7 +192,7 @@ them decides so in its own `Config.Authorize`, before handing the rest to the `A
 ```go
 rule, err := authorize.BuildErasureRequest(doc)
 az := &authorize.Authorizer{Policies: policies, ErasureRequest: rule,
-	ResolveOwnRole: ownRole, ResolveOwnSubjectID: ownSubjectID}
+	ResolveOwnRole: who.Role, ResolveOwnSubjectID: who.Subject} // who: caller.Names{...}, the fields your flags name
 cfg.Authorize = func(re *core.RequestEvent, aggregate, command, id string, payload []byte) (bool, error) {
 	if strings.EqualFold(aggregate, pii.SubjectAggregate) && command != pii.RequestErasureCommand {
 		return isAdministrator(re.Auth), nil // your own rule

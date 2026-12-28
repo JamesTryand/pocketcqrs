@@ -10,10 +10,16 @@ import (
 	"github.com/dop251/goja"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/jamestryand/pocketcqrs/caller"
 )
 
 // HTTPRegistry holds the HTTP-triggered functions.
 type HTTPRegistry struct {
+	// Callers says who is calling: a function is given the subject id its
+	// caller's reads and commands go by. Set before the routes are served.
+	Callers caller.Names
+
 	runtime *GojaRuntime
 	mu      sync.RWMutex
 	fns     map[string]*goja.Program
@@ -69,7 +75,8 @@ func (r *HTTPRegistry) Names() []string {
 // response: an object {status, body, headers} is honored as-is, anything
 // else is returned as the JSON body with 200. requireAuth applies
 // PocketBase's standard auth middleware (the auth record, if any, is
-// exposed to the function as request.auth).
+// exposed to the function as request.auth: id, collection, and subject, the id
+// an owner is compared with, "" for a caller without one).
 func RegisterHTTPRoutes(e *core.ServeEvent, reg *HTTPRegistry, requireAuth bool) {
 	handler := func(re *core.RequestEvent) error {
 		name := re.Request.PathValue("name")
@@ -78,7 +85,7 @@ func RegisterHTTPRoutes(e *core.ServeEvent, reg *HTTPRegistry, requireAuth bool)
 			return apis.NewNotFoundError("unknown function: "+name, nil)
 		}
 
-		req, err := buildRequest(re)
+		req, err := buildRequest(re, reg.Callers)
 		if err != nil {
 			return apis.NewBadRequestError("failed reading request body", err)
 		}
@@ -105,7 +112,7 @@ func RegisterHTTPRoutes(e *core.ServeEvent, reg *HTTPRegistry, requireAuth bool)
 }
 
 // buildRequest maps the incoming HTTP request to the JS `request` object.
-func buildRequest(re *core.RequestEvent) (map[string]any, error) {
+func buildRequest(re *core.RequestEvent, who caller.Names) (map[string]any, error) {
 	var bodyText string
 	if re.Request.Body != nil {
 		raw, err := io.ReadAll(re.Request.Body)
@@ -140,6 +147,7 @@ func buildRequest(re *core.RequestEvent) (map[string]any, error) {
 		auth = map[string]any{
 			"id":         re.Auth.Id,
 			"collection": re.Auth.Collection().Name,
+			"subject":    who.Subject(re.Auth),
 		}
 	}
 

@@ -392,6 +392,22 @@ func writeNotes(t *testing.T, h *harness, n int) {
 	})
 }
 
+// became says whether the command at path (<aggregate>/<id>/<command>, the
+// first on its stream) was applied, whatever its caller was told.
+func (h *harness) became(path string) string {
+	parts := strings.Split(path, "/")
+	resp := h.do(http.MethodGet, h.BackendURL+"/api/cqrs/events?aggregate="+parts[0]+"&aggregateId="+parts[1], nil,
+		map[string]string{"Authorization": h.Token})
+	defer resp.Body.Close()
+	var out struct {
+		Events []json.RawMessage `json:"events"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != http.StatusOK {
+		return "and its stream could not be read"
+	}
+	return fmt.Sprintf("with %d events on its stream", len(out.Events))
+}
+
 // writeEach sends n commands concurrently, the i-th to /api/cqrs/<path> with
 // body as cmd(i) gives them, and requires every one to be acknowledged.
 func writeEach(t *testing.T, h *harness, n int, cmd func(i int) (path string, body any)) {
@@ -418,7 +434,7 @@ func writeEach(t *testing.T, h *harness, n int, cmd func(i int) (path string, bo
 					if err == nil {
 						resp.Body.Close()
 						if resp.StatusCode != http.StatusOK {
-							err = fmt.Errorf("status %d", resp.StatusCode)
+							err = fmt.Errorf("status %d, %s", resp.StatusCode, h.became(path))
 						}
 					}
 				}

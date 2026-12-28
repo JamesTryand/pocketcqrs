@@ -18,15 +18,14 @@ Keep those three intact and most design decisions make themselves.
 go build ./...
 go vet ./...
 go test ./...
-go build -o pocketcqrs.exe .   # for smoke tests
+go test -tags=smoke ./smoke/...   # the whole platform over HTTP; takes minutes
 ```
 
 - Unit tests live next to their packages (`*_test.go`); projection/schema
   tests use `github.com/pocketbase/pocketbase/tests` (`tests.NewTestApp()`).
-- Smoke tests: serve against a throwaway `--dir` with a scratch
-  `--functionsDir`, drive it over HTTP, then delete the scratch dir. The
-  convention so far: detached serve process, a throwaway superuser
-  (`smoketest@example.com`), verify behavior via the public API (not logs).
+- Smoke tests (`smoke/`) build both binaries, serve them against throwaway
+  directories and check behavior via the public API (not logs). They run in CI
+  and before every release; a failure stops the release.
 
 ## Conventions
 

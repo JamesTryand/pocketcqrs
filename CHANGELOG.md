@@ -3,6 +3,25 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.49.0 — one place says who is calling
+
+### Added
+
+- **An `http` function is told its caller's subject id,** `request.auth.subject`: what an owner is compared with in read
+  rules and commands. It had only the record's own id, which is another where `--cqrsSubjectField` is named.
+- **An answer nobody waits for is logged:** the command, and whether it was applied (and how many events) or refused. Before,
+  the caller had a 504 and nothing said what became of the command. `batching.Writer.GiveUp`.
+- Package `caller`: the role, the subject id and the actor of a signed-in record, worked out once. The gateway, the policies,
+  the read routes and the http functions ask it; a test holds the generated read rules to the same answer.
+
+### Fixed
+
+- **An answer that comes as its caller gives up is given to them,** not dropped for a 504.
+- **A command found already applied answers whoever still waits for it,** after a commit that was saved and reported an error.
+- A caller whose subject field holds only spaces has no subject id for a policy or a read route either, as for the actor.
+- The warning about a row kept under another id advises naming the row by both ids, not by one that somebody else's stream
+  could carry too.
+
 ## v0.48.0 — one person, one id
 
 ### Changed

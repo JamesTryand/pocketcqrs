@@ -50,7 +50,7 @@ conformance probe). In short:
 | `422` | the `Idempotency-Key` was already used for a *different* request — see below | final |
 | `503` | not taken, nothing applied: maintenance mode (retry after `system maintenance off`), the event store stayed locked past its busy timeout, the key service is unavailable, the stream could not be loaded (read or upcast), the system mode, the `Authorize` hook or the idempotency record could not be read, the command queue is full, or this node is a read-only secondary with no `--cqrsMasterAddr`. Always with `Retry-After` (seconds) | retry, honouring `Retry-After` |
 | `500` | the platform failed after loading: folding the stream (`evolve`), the append, a JS `decide` that hit the execution timeout or returned something that is not an event list | it may or may not have applied: retry with the same key |
-| `504` | command batching is on and the command's batch did not commit within `--cqrsBatchTimeout` | as `500` |
+| `504` | command batching is on and the command's batch did not commit within `--cqrsBatchTimeout`; the log says what then became of it | as `500` |
 
 **Every answer but a `200` that the gateway makes is an RFC 9457 problem body**,
 with `Content-Type: application/problem+json` (PocketBase's own middleware, which

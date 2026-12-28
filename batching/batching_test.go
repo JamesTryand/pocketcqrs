@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,80 @@ func TestACommandIsNotQueuedBeforeItsCallerWaits(t *testing.T) {
 	w.waitersMu.Unlock()
 	if err := <-queued; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A commit can be saved and still report an error. The next pass finds the
+// command applied, and whoever still waits for it is answered.
+func TestACommandFoundAppliedAnswersWhoeverWaits(t *testing.T) {
+	store, _, _, w := setup(t)
+	ctx := context.Background()
+	id, wait, err := w.Enqueue(ctx, "task", "t1", "Create", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CommitBatch(ctx, []events.DecidedCommand{{Aggregate: "task", AggregateID: "t1", CommandID: id,
+		NewEvents: []events.NewEvent{{Type: "TaskCreated", Data: json.RawMessage("{}")}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-wait:
+		if got.Err != nil || len(got.Events) != 1 || got.Events[0].Type != "TaskCreated" || got.Events[0].Sequence != 1 {
+			t.Errorf("%+v", got)
+		}
+	default:
+		t.Error("applied, and its caller is still waiting")
+	}
+	if logged, _ := store.LoadStream(ctx, "task", "t1"); len(logged) != 1 {
+		t.Errorf("%d events", len(logged))
+	}
+}
+
+// Whoever gives up is told nothing more, so the log says what became of it.
+func TestAnAnswerNobodyWaitsForIsLogged(t *testing.T) {
+	_, _, _, w := setup(t)
+	var said []string
+	w.logger = func(msg string, args ...any) { said = append(said, fmt.Sprint(append([]any{msg}, args...)...)) }
+	ctx := context.Background()
+	for _, stream := range []string{"applied", "answered"} {
+		id, _, err := w.Enqueue(ctx, "task", stream, "Create", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stream == "applied" {
+			w.GiveUp(id)
+		}
+	}
+	if len(w.waiters) != 1 {
+		t.Errorf("%d waiting, want the one that has not given up", len(w.waiters))
+	}
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "nobody") || !strings.Contains(said[0], "task/applied/Create") {
+		t.Errorf("%q", said)
+	}
+}
+
+// An answer that comes as its caller gives up is still theirs.
+func TestAnAnswerOnItsWayIsNotGivenUp(t *testing.T) {
+	_, _, _, w := setup(t)
+	ctx := context.Background()
+	id, wait, err := w.Enqueue(ctx, "task", "t1", "Create", nil, map[string]any{"now": "2026-01-01T00:00:00.000Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if w.GiveUp(id) {
+		t.Error("given up with the answer there")
+	}
+	if got := <-wait; got.Err != nil || len(got.Events) != 1 {
+		t.Errorf("%+v", got)
 	}
 }
 

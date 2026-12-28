@@ -36,7 +36,8 @@ func TestARowKeptUnderAnothersIDIsReported(t *testing.T) {
 		t.Errorf("rowKeyField is named, yet: %v", got)
 	}
 	got := warningsOf(t, strings.Replace(keyed, `"rowKeyField":"awardId",`, "", 1), "takes it over")
-	if len(got) != 1 || !strings.Contains(got[0], "grant-awarded, award-reversed") || !strings.Contains(got[0], `"rowKeyField": "awardId"`) {
+	if len(got) != 1 || !strings.Contains(got[0], "grant-awarded, award-reversed") || !strings.Contains(got[0], `"rowKeyField": ["grantRoundId","awardId"]`) ||
+		!strings.Contains(got[0], "idAttribute") || !strings.Contains(got[0], "alone only if") {
 		t.Errorf("want one warning naming both events and the key, got %v", got)
 	}
 }

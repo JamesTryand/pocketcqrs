@@ -172,9 +172,10 @@ function handle(request) {
 
 Served at `GET|POST /api/fn/<basename>` (`hello.js` → `/api/fn/hello`).
 Requires auth unless `--cqrsAllowAnonymous`; `request.auth` carries the
-caller (`{id, collection}`) or is null. That `id` is their record's, not the
-`actor` a command of theirs is recorded as where the deployment names a
-`--cqrsSubjectField`.
+caller (`{id, collection, subject}`) or is null. `id` is their record's.
+`subject` is the id an owner is compared with, in read rules and commands
+alike: what `--cqrsSubjectField` holds (`""` for a caller without one), or the
+record's id where no field is named. Use `subject` to ask whose something is.
 
 ### On a schedule
 

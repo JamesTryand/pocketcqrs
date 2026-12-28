@@ -10,7 +10,7 @@ import (
 
 // Materialize turns a verdict into a live *core.Record bound to this
 // node's own collection of the same name — the shape everything downstream
-// of re.Auth expects (gateway.actorMeta reads .Id and .Collection().Name;
+// of re.Auth expects (package caller reads its id, collection and fields;
 // apis.RequireAuth checks the bound collection). Collections exist
 // identically on every node (they come from code migrations, run per
 // node); it is only the record ROW that doesn't, which is exactly what the

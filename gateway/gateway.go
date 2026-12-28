@@ -19,6 +19,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/jamestryand/pocketcqrs/batching"
+	"github.com/jamestryand/pocketcqrs/caller"
 	"github.com/jamestryand/pocketcqrs/cmdauth"
 	"github.com/jamestryand/pocketcqrs/decider"
 	"github.com/jamestryand/pocketcqrs/events"
@@ -287,7 +288,7 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 		// before the policies, so nothing is decided for a caller who would be
 		// recorded as part of the system
 		meta := actorMeta(re, cfg)
-		if meta != nil && !isExternalCaller(re, cfg) && systemName(meta["actor"].(string)) {
+		if meta != nil && !(caller.Names{ExternalCallers: cfg.ExternalCallerCollection}).External(re.Auth) && systemName(meta["actor"].(string)) {
 			return problem(re, http.StatusForbidden, "a caller may not go by a name the system keeps for itself", nil)
 		}
 
@@ -557,7 +558,7 @@ func handleViaBatching(re *core.RequestEvent, cfg Config, aggregate, id, cmdName
 	}
 	meta["now"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 
-	_, wait, err := cfg.Batching.Enqueue(re.Request.Context(), aggregate, id, cmdName, json.RawMessage(payload), meta)
+	queued, wait, err := cfg.Batching.Enqueue(re.Request.Context(), aggregate, id, cmdName, json.RawMessage(payload), meta)
 	if err != nil {
 		return nil, err
 	}
@@ -569,6 +570,11 @@ func handleViaBatching(re *core.RequestEvent, cfg Config, aggregate, id, cmdName
 	case outcome := <-wait:
 		return outcome.Events, outcome.Err
 	case <-ctx.Done():
+		if !cfg.Batching.GiveUp(queued) {
+			// decided at that very moment: the answer is on its way
+			outcome := <-wait
+			return outcome.Events, outcome.Err
+		}
 		return nil, errBatchTimeout
 	}
 }
@@ -589,27 +595,12 @@ func actorMeta(re *core.RequestEvent, cfg Config) map[string]any {
 		return nil
 	}
 
-	// RegisterRoutes refuses one that looks like the system's own names
-	// (systemName).
-	actor := re.Auth.Id
-	external := isExternalCaller(re, cfg)
-	if cfg.SubjectField != "" {
-		actor = re.Auth.Collection().Name + ":" + re.Auth.Id // see Config.SubjectField
-		if subject := re.Auth.GetString(cfg.SubjectField); !external && strings.TrimSpace(subject) != "" {
-			actor = subject
-		}
-	}
-	if external {
-		if name := re.Auth.GetString("name"); name != "" {
-			actor = "extcall:" + name
-		}
-		// name == "" falls through with actor still the one set above --
-		// deliberate degradation, not a silent failure to derive it. See
-		// Config.ExternalCallerCollection's doc comment.
-	}
-
+	who := caller.Names{SubjectField: cfg.SubjectField, ExternalCallers: cfg.ExternalCallerCollection}
+	external := who.External(re.Auth)
 	meta := map[string]any{
-		"actor":           actor,
+		// RegisterRoutes refuses one that looks like the system's own names
+		// (systemName)
+		"actor":           who.Actor(re.Auth),
 		"actorCollection": re.Auth.Collection().Name,
 	}
 
@@ -630,12 +621,6 @@ func actorMeta(re *core.RequestEvent, cfg Config) map[string]any {
 	}
 
 	return meta
-}
-
-// isExternalCaller reports a caller of cfg.ExternalCallerCollection.
-func isExternalCaller(re *core.RequestEvent, cfg Config) bool {
-	return re.Auth != nil && cfg.ExternalCallerCollection != "" &&
-		re.Auth.Collection().Name == cfg.ExternalCallerCollection
 }
 
 // systemName reports an actor the system stamps for itself: a reactor's or an

@@ -20,7 +20,7 @@
 // Post-commit, pre-completion-record closes because commandId is stamped
 // into the same transaction that writes the events (events.CommitBatch) --
 // the event row itself is the durable proof the command ran, checked via
-// events.Store.CommandApplied on resume, so the queue's own "done" marking
+// events.Store.CommandApplied before deciding, so the queue's own "done" marking
 // is pure bookkeeping that can lag arbitrarily with zero correctness risk.
 package batching
 
@@ -91,7 +91,8 @@ func NewWriter(store *events.Store, queue *commandqueue.Store, registry *decider
 // Enqueue durably records the command and returns a channel that receives
 // exactly one Outcome once its batch has been decided (buffered, so a
 // caller that stops waiting -- e.g. on a timeout -- never blocks the
-// writer). It nudges the writer so a lone command doesn't wait a full tick.
+// writer; it says so with GiveUp). It nudges the writer so a lone command
+// doesn't wait a full tick.
 //
 // meta must already contain "now" (and anything else the decide needs that
 // isn't itself deterministic, e.g. the actor) -- Enqueue refuses meta
@@ -146,9 +147,7 @@ func (w *Writer) Enqueue(ctx context.Context, aggregate, aggregateID, command st
 	w.waiters[id] = ch
 	w.waitersMu.Unlock()
 	if _, err := w.queue.EnqueueCommandAs(ctx, id, aggregate, aggregateID, command, payload, metaJSON, head); err != nil {
-		w.waitersMu.Lock()
-		delete(w.waiters, id)
-		w.waitersMu.Unlock()
+		w.GiveUp(id)
 		return "", nil, err
 	}
 
@@ -158,6 +157,17 @@ func (w *Writer) Enqueue(ctx context.Context, aggregate, aggregateID, command st
 	}
 
 	return id, ch, nil
+}
+
+// GiveUp says the caller of Enqueue waits no longer; what becomes of the
+// command is then logged. It reports false when the answer was already on its
+// way: the caller must then take it, or it is lost.
+func (w *Writer) GiveUp(id string) bool {
+	w.waitersMu.Lock()
+	defer w.waitersMu.Unlock()
+	_, waiting := w.waiters[id]
+	delete(w.waiters, id)
+	return waiting
 }
 
 // Start runs the batch-forming loop in the background until ctx is done:
@@ -192,9 +202,9 @@ func (w *Writer) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce drains up to maxBatch pending commands once: resumes any whose
-// events already landed in a prior run that crashed before marking them
-// done, decides the rest sequentially against a fresh per-window overlay,
+// RunOnce drains up to maxBatch pending commands once: finishes any whose
+// events already landed (a crash before they were marked done, or a commit
+// that was saved and still reported an error), decides the rest sequentially against a fresh per-window overlay,
 // commits their events in one transaction, and signals every waiter. The
 // unit a fault-injection test drives directly.
 func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
@@ -214,10 +224,15 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 		}
 		if applied {
 			// a prior run committed this command's events but crashed
-			// before marking it done -- no live waiter to signal (that
-			// request's connection is long gone), just clean up, marked
-			// immediately rather than deferred to a later step that a
+			// before marking it done, or its commit was saved and still
+			// reported an error: then its caller may still be waiting.
+			// Marked immediately rather than deferred to a later step that a
 			// subsequent failure in this same pass could skip.
+			evs, err := w.store.EventsWithCommandID(ctx, qc.Aggregate, qc.AggregateID, qc.ID)
+			if err != nil {
+				return processed, err
+			}
+			w.signal(qc, Outcome{Events: evs})
 			w.markDoneOne(ctx, qc.ID)
 			processed++
 			continue
@@ -227,11 +242,12 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 
 	ov := newOverlay(w.store)
 	batch := make([]events.DecidedCommand, 0, len(toDecide))
+	byID := make(map[string]commandqueue.QueuedCommand, len(toDecide))
 	for _, qc := range toDecide {
 		var meta map[string]any
 		if len(qc.Meta) > 0 {
 			if err := json.Unmarshal(qc.Meta, &meta); err != nil {
-				w.signal(qc.ID, Outcome{Err: fmt.Errorf("batching: invalid queued meta: %w", err)})
+				w.signal(qc, Outcome{Err: fmt.Errorf("batching: invalid queued meta: %w", err)})
 				w.markDoneOne(ctx, qc.ID)
 				processed++
 				continue
@@ -248,7 +264,7 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 			// CommitBatch call in this same pass does -- a batch-commit
 			// failure elsewhere in this RunOnce call must not leave an
 			// already-signaled rejection stuck pending forever.
-			w.signal(qc.ID, Outcome{Err: err})
+			w.signal(qc, Outcome{Err: err})
 			w.markDoneOne(ctx, qc.ID)
 			processed++
 			continue
@@ -256,6 +272,7 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 
 		decided := decision.Command(qc.Aggregate, qc.AggregateID, qc.ID)
 		batch = append(batch, decided)
+		byID[qc.ID] = qc
 		if err := ov.record(decided); err != nil {
 			return processed, err
 		}
@@ -279,7 +296,7 @@ func (w *Writer) RunOnce(ctx context.Context) (processed int, err error) {
 				continue
 			}
 			doneIDs = append(doneIDs, r.CommandID)
-			w.signal(r.CommandID, Outcome{Events: r.Events})
+			w.signal(byID[r.CommandID], Outcome{Events: r.Events})
 		}
 		if len(doneIDs) > 0 {
 			if err := w.queue.MarkDone(ctx, doneIDs...); err != nil {
@@ -302,14 +319,24 @@ func (w *Writer) markDoneOne(ctx context.Context, id string) {
 	}
 }
 
-func (w *Writer) signal(id string, outcome Outcome) {
+// signal hands a command's outcome to whoever waits for it. Where nobody does
+// (they gave up, or this program was restarted since), the log says what
+// became of it: its caller was told only that no answer came in time.
+func (w *Writer) signal(qc commandqueue.QueuedCommand, outcome Outcome) {
 	w.waitersMu.Lock()
-	ch, ok := w.waiters[id]
-	if ok {
-		delete(w.waiters, id)
-	}
+	ch, ok := w.waiters[qc.ID]
+	delete(w.waiters, qc.ID)
 	w.waitersMu.Unlock()
 	if ok {
 		ch <- outcome
+		return
 	}
+	command := qc.Aggregate + "/" + qc.AggregateID + "/" + qc.Command
+	if outcome.Err != nil {
+		w.logger("a command was refused and nobody was waiting for the answer",
+			"command", command, "commandId", qc.ID, "error", outcome.Err)
+		return
+	}
+	w.logger("a command was applied and nobody was waiting for the answer",
+		"command", command, "commandId", qc.ID, "events", len(outcome.Events))
 }

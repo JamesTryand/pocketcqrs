@@ -14,7 +14,7 @@ function handle(request) {
 			message: "hello, " + name,
 			method: request.method,
 			taskCount: tasks ? tasks.length : 0,
-			actor: request.auth ? request.auth.id : null
+			caller: request.auth ? request.auth.subject : null
 		}
 	};
 }

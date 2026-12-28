@@ -180,8 +180,9 @@ func (s *Store) CommitBatch(ctx context.Context, batch []DecidedCommand) ([]Batc
 // CommitBatch stamps commandId into the same transaction that appends the
 // event, the event's presence IS the durable proof the command already
 // ran — there is no separate completion flag that could fall out of sync
-// with it. Used only on a worker resuming after a restart, never on the
-// hot append path; afterPosition (the log's head position at the moment
+// with it. The writer asks it of every queued command before deciding it: one
+// may have been committed and not marked done, after a crash or a commit that
+// was saved and still reported an error. afterPosition (the log's head position at the moment
 // the command was originally enqueued) bounds the scan to events appended
 // since, not the whole log — see idx_events_command_id, the partial index
 // this query is written to use.
@@ -203,6 +204,12 @@ func (s *Store) CommandApplied(ctx context.Context, aggregate, aggregateID, comm
 	return true, nil
 }
 
+// EventsWithCommandID returns, as committed (not upcast), the events a queued
+// command appended to its stream.
+func (s *Store) EventsWithCommandID(ctx context.Context, aggregate, aggregateID, commandID string) ([]Event, error) {
+	return s.eventsWithMetadata(ctx, aggregate, aggregateID, "commandId", commandID)
+}
+
 // IdempotencyIDField is the metadata key the command gateway stamps a keyed
 // request's id under (idempotency.LogID), on every event the request appends.
 const IdempotencyIDField = "idempotencyId"
@@ -213,9 +220,13 @@ const IdempotencyIDField = "idempotencyId"
 // answer its retry when the saved answer was lost. It reads that one stream
 // (idx_events_stream); there is no index of its own.
 func (s *Store) EventsWithIdempotencyID(ctx context.Context, aggregate, aggregateID, id string) ([]Event, error) {
+	return s.eventsWithMetadata(ctx, aggregate, aggregateID, IdempotencyIDField, id)
+}
+
+func (s *Store) eventsWithMetadata(ctx context.Context, aggregate, aggregateID, field, id string) ([]Event, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT position, id, aggregate, aggregate_id, sequence, type, data, metadata, version, created
-		 FROM events WHERE aggregate = ? AND aggregate_id = ? AND json_extract(metadata, '$.`+IdempotencyIDField+`') = ?
+		 FROM events WHERE aggregate = ? AND aggregate_id = ? AND json_extract(metadata, '$.`+field+`') = ?
 		 ORDER BY sequence`,
 		aggregate, aggregateID, id,
 	)
