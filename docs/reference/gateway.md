@@ -17,8 +17,12 @@ deployment names one ([Signed in elsewhere](cli.md#signed-in-elsewhere-passed-on
 resulting event's metadata:
 
 ```json
-{ "actor": "<record id>", "actorCollection": "<collection>", "now": "<UTC ts>" }
+{ "actor": "<the caller's id>", "actorCollection": "<collection>", "now": "<UTC ts>" }
 ```
+
+The caller's id is the record's own, or what its [`--cqrsSubjectField`](cli.md) holds; with that flag, a caller
+whose record has none is `<collection>:<record id>`. One that begins `reactor:`,
+`extcall:` or `system:`, as the system's own names do, is refused with `403` and nothing is recorded.
 
 **Who may send it**: the stock server checks the command's
 [`//@authorize`](directives.md#authorize-command-policy-json) policy, if its

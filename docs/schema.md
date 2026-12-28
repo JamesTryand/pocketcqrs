@@ -226,7 +226,8 @@ says so.
 
 `requiredOwnership.stateField` (3.15.0) is decided by the aggregate: after the
 existence checks, the generated decider compares that field of its own state
-with the command's actor and refuses anyone else as **forbidden** (the gateway
+with the command's actor (the caller's subject id, as above; a caller without one
+is nobody's owner) and refuses anyone else as **forbidden** (the gateway
 answers `403`, not `400`), with the declared `message` or
 `only this <aggregate>'s own <field> may <Command>`. No read model is read, so
 the first command after a create is never refused while a projection catches

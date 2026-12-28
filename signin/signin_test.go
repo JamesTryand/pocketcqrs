@@ -723,16 +723,119 @@ func TestACollectionSomebodyElseMadeIsNotTaken(t *testing.T) {
 	}
 }
 
-func TestTheSubjectFieldIsTheCallersID(t *testing.T) {
+// The server names a person the same to all its applications, so where a
+// deployment names a subject field, one owner id holds in every program,
+// whichever application the person came in by and wherever the server is.
+func TestTheSubjectFieldIsWhoTheServerSaysItIs(t *testing.T) {
+	ids := map[string]bool{}
+	for range 2 { // two applications, each an issuer of its own
+		s := newServer(t)
+		v, err := New(Config{Issuer: s.issuer, Audiences: []string{"the-app"}, Role: "member", SubjectField: "person"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, at := program(t, v)
+		id := CallerID(s.issuer, "somebody")
+		if code, who := get(t, at+"/who", s.token(t, nil)); code != 200 || who["id"] != id {
+			t.Errorf("%d %v", code, who)
+		}
+		rec, err := app.FindRecordById(CollectionName, id)
+		if err != nil || rec.GetString("person") != "somebody" {
+			t.Errorf("%v %v", rec, err)
+		}
+		ids[id] = true
+	}
+	if len(ids) != 2 {
+		t.Error("the two were one issuer: nothing was shown")
+	}
+}
+
+// A row made by v0.47.0 holds the caller's id there.
+func TestAnEarlierRowIsPutRight(t *testing.T) {
 	s := newServer(t)
 	v, err := New(Config{Issuer: s.issuer, Audiences: []string{"the-app"}, Role: "member", SubjectField: "person"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	app, at := program(t, v)
-	get(t, at+"/who", s.token(t, nil))
+	col, err := app.FindCollectionByNameOrId(CollectionName)
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := CallerID(s.issuer, "somebody")
-	if rec, err := app.FindRecordById(CollectionName, id); err != nil || rec.GetString("person") != id {
+	rec := core.NewRecord(col)
+	rec.Id = id
+	rec.SetRandomPassword()
+	rec.Set("role", "member")
+	rec.Set("person", id)
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	get(t, at+"/who", s.token(t, nil))
+	if rec, err = app.FindRecordById(CollectionName, id); err != nil || rec.GetString("person") != "somebody" {
 		t.Errorf("%v %v", rec, err)
+	}
+}
+
+// While the row cannot be put right, nobody is let in by the id it had: the
+// events would name them by it for good.
+func TestARowThatCannotBePutRightLetsNobodyIn(t *testing.T) {
+	s := newServer(t)
+	v, err := New(Config{Issuer: s.issuer, Audiences: []string{"the-app"}, Role: "member", SubjectField: "person"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := program(t, v)
+	rec, err := v.record(app, "somebody")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Set("person", rec.Id) // as v0.47.0 did
+	if err := app.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	app.OnRecordUpdate(CollectionName).BindFunc(func(*core.RecordEvent) error { return errors.New("database is locked") })
+	if got, err := v.record(app, "somebody"); err == nil {
+		t.Errorf("let in as %q", got.GetString("person"))
+	}
+}
+
+// An owner is compared with it in event stores for good, so it is plain: nothing
+// that only looks the same, and no colon, which would let it pass for one of
+// the system's own names, such as "reactor:billing".
+func TestASubjectThatCannotBeAnOwnerIsRefused(t *testing.T) {
+	s := newServer(t)
+	cfg := Config{Issuer: s.issuer, Audiences: []string{"the-app"}, Role: "member"}
+	plain, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.SubjectField = "person"
+	owned, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		sub  string
+		good bool
+	}{
+		"a hash":            {strings.Repeat("a1", 32), true},
+		"a uuid":            {"0b1c-4e.f_5", true},
+		"a reactor's name":  {"reactor:billing", false},
+		"the longest":       {strings.Repeat("x", 128), true},
+		"too long":          {strings.Repeat("x", 129), false},
+		"a space before":    {" somebody", false},
+		"a space in it":     {"some body", false},
+		"a line's end":      {"somebody" + string(rune(10)), false},
+		"a Cyrillic letter": {"s" + string(rune(0x43e)) + "mebody", false},
+		"a zero":            {"somebody" + string(rune(0)), false},
+	} {
+		token := s.token(t, func(m jwt.MapClaims) { m["sub"] = c.sub })
+		if _, _, err := owned.Verify(context.Background(), token); (err == nil) != c.good || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, _, err := plain.Verify(context.Background(), token); err != nil {
+			t.Errorf("%s, with no subject field: %v", name, err)
+		}
 	}
 }

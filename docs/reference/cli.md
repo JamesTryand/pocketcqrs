@@ -18,7 +18,7 @@ PocketCQRS flags (persistent, on every command):
 | `--cqrsAllowPrivateOutbound` | `false` | dev/internal: let `$http` reach loopback and private ranges. Link-local (`169.254.0.0/16`, the metadata endpoint) stays blocked regardless |
 | `--cqrsExternalCallerCollection` | *(none)* | name of a PocketBase auth collection whose authenticated records are external service integrations (e.g. `pocketcqrs-extensions`' `extcaller`), not end users or reactors — see [the Go guide](../go-guide.md) for the `"extcall:<name>"` actor shape this produces |
 | `--cqrsRoleField` | `role` | the auth-record field holding a caller's role, which read models' access rules read (`@request.auth.role`). The `users` collection refuses it on self-registration and on a user's own update: only a superuser, or a command handled server-side, sets it. Match `schema import --roleField` |
-| `--cqrsSubjectField` | *(none: the record's `id`)* | the auth-record field holding a caller's data-subject id (`selfAccess`, `grantsAccess`). Locked on `users` the same way. Match `schema import --subjectField` |
+| `--cqrsSubjectField` | *(none: the record's `id`)* | the auth-record field holding a caller's own id, where it is not the record's: what read rules compare (`selfAccess`, `grantsAccess`), what ownership compares, and the `actor` a command is recorded as. A caller whose record has none owns nothing, and their commands are recorded as `<collection>:<record id>`. Locked on `users` the same way; on an auth collection of your own, let only the server set it. Match `schema import --subjectField`. Changing it on a program with a history changes who its callers are |
 | `--cqrsSignInIssuer` | *(none)* | an OpenID Connect server whose access tokens sign a caller in here, passed on by a frontend: its issuer, exactly as its tokens name it, `https` (see [Signed in elsewhere](#signed-in-elsewhere-passed-on-by-a-frontend)) |
 | `--cqrsSignInAudience` | *(none)* | the application those tokens must be for: a frontend's client id. Repeatable. Required with the issuer |
 | `--cqrsSignInRole` | *(none)* | the role everyone who signs in that way has. Required with the issuer |
@@ -534,17 +534,24 @@ pocketcqrs serve \
   description must be under its own address
   (`<issuer>/.well-known/openid-configuration`): Authentik's other issuer mode,
   "same identifier for all providers", does not work here yet.
-- **Who the caller is:** `signin-` and 32 hexadecimal digits, made from the issuer
-  and the token's subject (`signin.CallerID`). It is the event's `actor`, and what
-  an owner is compared with, so it is in your events for good. **A new issuer
-  address, a renamed or second application, or a server that names its people
-  afresh makes everyone somebody else,** and nothing links the two: settle this
-  before real people sign in.
+- **Who the caller is:** with `--cqrsSubjectField=subject` (any field name), the
+  token's subject as the server gives it. It is what every other program that
+  signs people in at the same server knows them by, so what one program says
+  about a person means the same person in the next. Such a subject has to be 1 to
+  128 letters, digits, dots, dashes and underscores; a token with another is
+  refused. Some servers put other characters in some people's (Auth0's `|`,
+  Keycloak's `:` for people from another directory), so look at yours first. Without the flag it is `signin-` and 32 hexadecimal digits, made from
+  the issuer and the subject (`signin.CallerID`), which no other program knows.
+  Either way it is the event's `actor`, and what an owner is compared with, so it
+  is in your events for good. **A server that names its people afresh makes
+  everyone somebody else,** and so, without the flag, does a new issuer address or
+  a renamed or second application. Nothing links the two: settle this before real
+  people sign in.
 - **What they may do:** what the one role you name opens, and what is open to any
   signed-in caller, a command with no rule among it. No role, group, name or
   address in the token is read.
-- **What is kept:** a row in the auth collection `outside_users`, the id and the
-  role, because access rules (`@request.auth.role`) look the caller up. The program
+- **What is kept:** a row in the auth collection `outside_users`, the id, the
+  subject where the field is named, and the role, because access rules (`@request.auth.role`) look the caller up. The program
   shuts that collection at every start, so nobody can register or sign in there,
   and it does not start on one of that name made for something else. PocketBase's
   own routes for an account (changing its address, renewing its token, a token for
@@ -557,7 +564,7 @@ pocketcqrs serve \
   to a day when they cannot be. Nobody whose key is known waits for that. With no
   keys, any request carrying such a token is answered `503`, one for a public page
   too; this program's own accounts go on working.
-- **Several nodes:** give each the same three flags. Each checks for itself. With
+- **Several nodes:** give each the same flags, `--cqrsSubjectField` too. Each checks for itself. With
   `--cqrsVerifyAuth`, a token refused here is still shown to the master, so it is a
   `503` rather than a `401` while the master is down.
 - **A refusal's reason** is in the log at debug level; the caller is told only

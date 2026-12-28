@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-
-	"github.com/jamestryand/pocketcqrs/signin"
 )
 
 // A person signed in at the deployment's own server, passed on by a frontend,
@@ -53,7 +51,8 @@ func TestAFrontendPassesOnASignIn(t *testing.T) {
 	}
 
 	h := startBackendFlags(t, map[string]string{"ticket.js": permTicket},
-		"--cqrsSignInIssuer="+issuer, "--cqrsSignInAudience=the-app", "--cqrsSignInRole=operator")
+		"--cqrsSignInIssuer="+issuer, "--cqrsSignInAudience=the-app", "--cqrsSignInRole=operator",
+		"--cqrsSubjectField=subject")
 	send := func(id, token string) (int, string) {
 		resp := h.do(http.MethodPost, h.BackendURL+"/api/cqrs/ticket/"+id+"/OpenTicket", jsonBody(map[string]any{}),
 			map[string]string{"Authorization": "Bearer " + token})
@@ -65,8 +64,8 @@ func TestAFrontendPassesOnASignIn(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("the person's own command: %d %s", status, body)
 	}
-	if want := signin.CallerID(issuer, "somebody"); !strings.Contains(body, `"actor":"`+want+`"`) {
-		t.Errorf("the event does not name %s: %s", want, body)
+	if !strings.Contains(body, `"actor":"somebody"`) {
+		t.Errorf("the event does not name the person as the server does: %s", body)
 	}
 	if status, body := send("s2", token("another-app")); status != http.StatusUnauthorized {
 		t.Errorf("another application's token: %d %s", status, body)

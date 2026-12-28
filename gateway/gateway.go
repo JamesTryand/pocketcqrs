@@ -107,6 +107,16 @@ type Config struct {
 	// through, so the degradation is a documented default, not silent
 	// inertness left unstated.
 	ExternalCallerCollection string
+	// SubjectField, when set, names the auth-record field holding a caller's
+	// subject id: what read rules and the Authorize hook already know them by
+	// (--cqrsSubjectField). A command's actor is then that id too, so an owner
+	// an aggregate keeps in its own state (requiredOwnership.stateField) is the
+	// same person to both. A caller without one is recorded as
+	// "<collection>:<record id>" and owns nothing there, as in the read rules:
+	// a record's bare id may be chosen by whoever registers it, and could be
+	// somebody's subject. Only the server may set the field: whoever can write
+	// their own can be anybody. Empty (the default): the record's id.
+	SubjectField string
 	// Authorize, when set, is consulted for every command after Mode and
 	// before Idempotency-Key lookup — see the authorize package's own
 	// Authorizer for the shape a real deployment supplies (a policy table
@@ -148,9 +158,9 @@ const ErasureRefused = "erasure commands are refused until the host wires an Aut
 // Unless AllowAnonymous is set, a valid PocketBase record or superuser auth
 // token is required; the authenticated record is stamped into every
 // resulting event's metadata as {"actor": ..., "actorCollection": ...} —
-// actor is the record's raw id, except for a caller Config.
-// ExternalCallerCollection recognizes, which gets "extcall:<name>" instead
-// (see actorMeta). That same recognized caller may also supply
+// actor is the record's Config.SubjectField, or its raw id without one,
+// except for a caller Config.ExternalCallerCollection recognizes, which gets
+// "extcall:<name>" instead (see actorMeta). That same recognized caller may also supply
 // Causation-Id/Correlation-Id request headers, merged into the resulting
 // events' metadata the same way a local reactor's own dispatch already
 // carries them.
@@ -272,6 +282,13 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 			return problem(re, http.StatusForbidden, ErasureRefused, nil)
 		}
 
+		// before the policies, so nothing is decided for a caller who would be
+		// recorded as part of the system
+		meta := actorMeta(re, cfg)
+		if meta != nil && !isExternalCaller(re, cfg) && systemName(meta["actor"].(string)) {
+			return problem(re, http.StatusForbidden, "a caller may not go by a name the system keeps for itself", nil)
+		}
+
 		if cfg.Authorize != nil {
 			authorized, err := cfg.Authorize(re, aggregate, cmdName, id, payload)
 			var refusal *cmdauth.Refusal
@@ -297,7 +314,6 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 		if cfg.Idempotency != nil {
 			idemKey = re.Request.Header.Get("Idempotency-Key")
 		}
-		meta := actorMeta(re, cfg)
 		if idemKey != "" {
 			idemHash = idempotency.Hash(aggregate, id, cmdName, string(payload))
 			logID := idempotency.LogID(idemKey, idemHash)
@@ -571,21 +587,21 @@ func actorMeta(re *core.RequestEvent, cfg Config) map[string]any {
 		return nil
 	}
 
-	// PocketBase's default record id (core.GenerateDefaultRandomId) is a
-	// 15-character string drawn from "abcdefghijklmnopqrstuvwxyz0123456789"
-	// -- never a ":" -- so an ordinary caller's actor (the bare id, below)
-	// practically can't collide with the "reactor:"/"extcall:" prefixes
-	// ReactorFlows and catalog.go's consumer-Kind switch both match on.
-	// Not a hard guarantee against every conceivable custom/imported id,
-	// but true for every id this codebase itself ever generates.
+	// RegisterRoutes refuses one that looks like the system's own names
+	// (systemName).
 	actor := re.Auth.Id
-	isExternalCaller := cfg.ExternalCallerCollection != "" &&
-		re.Auth.Collection().Name == cfg.ExternalCallerCollection
-	if isExternalCaller {
+	external := isExternalCaller(re, cfg)
+	if cfg.SubjectField != "" {
+		actor = re.Auth.Collection().Name + ":" + re.Auth.Id // see Config.SubjectField
+		if subject := re.Auth.GetString(cfg.SubjectField); !external && strings.TrimSpace(subject) != "" {
+			actor = subject
+		}
+	}
+	if external {
 		if name := re.Auth.GetString("name"); name != "" {
 			actor = "extcall:" + name
 		}
-		// name == "" falls through with actor still the raw record id --
+		// name == "" falls through with actor still the record's id --
 		// deliberate degradation, not a silent failure to derive it. See
 		// Config.ExternalCallerCollection's doc comment.
 	}
@@ -602,7 +618,7 @@ func actorMeta(re *core.RequestEvent, cfg Config) map[string]any {
 	// implication -- only affects which cached response replays), these
 	// affect what the flow diagrams show, so they get the same trust gate
 	// actor's own derivation does.
-	if isExternalCaller {
+	if external {
 		if v := re.Request.Header.Get("Causation-Id"); v != "" {
 			meta["causationId"] = v
 		}
@@ -612,6 +628,24 @@ func actorMeta(re *core.RequestEvent, cfg Config) map[string]any {
 	}
 
 	return meta
+}
+
+// isExternalCaller reports a caller of cfg.ExternalCallerCollection.
+func isExternalCaller(re *core.RequestEvent, cfg Config) bool {
+	return re.Auth != nil && cfg.ExternalCallerCollection != "" &&
+		re.Auth.Collection().Name == cfg.ExternalCallerCollection
+}
+
+// systemName reports an actor the system stamps for itself: a reactor's or an
+// outbound call's, which ReactorFlows reads back as such whatever its case, or
+// the platform's.
+func systemName(actor string) bool {
+	for _, prefix := range []string{"reactor:", "extcall:", "system:"} {
+		if len(actor) >= len(prefix) && strings.EqualFold(actor[:len(prefix)], prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasPIIEnvelope reports whether any object anywhere in payload has a

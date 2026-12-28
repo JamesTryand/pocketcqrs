@@ -1242,6 +1242,7 @@ func Run(opts Options) {
 		gatewayCfg.Authorize = authorize.StockWith(authorize.StockConfig{
 			Live: c.CommandPolicies, Fixed: h.policies, RoleField: roleField, SubjectField: subjectField,
 			ErasureRequest: h.erasureRequest, SubjectCommand: h.AuthorizeSubjectCommand})
+		gatewayCfg.SubjectField = subjectField
 		gateway.RegisterRoutes(e, c.Registry, gatewayCfg)
 		// the verify oracle answers on every node (a secondary delegates to
 		// the master), so it is registered unconditionally; the verifying

@@ -18,12 +18,14 @@
 //     sends round when somebody signs out. An id token of the same server and
 //     application is: it says the same of the same person.
 //
-// Who the caller is: an id made from the issuer and the subject (CallerID), the
-// same on every node and for good, that no account of this program can have.
+// Who the caller is: where the deployment names a subject field, the server's own
+// subject, which every program it signs people in to knows them by. Without one,
+// an id made from the issuer and the subject (CallerID), the same on every node
+// and for good, that no account of this program can have.
 // Their role is the one the deployment gives everyone who signs in this way.
 // Nothing else in the token is read: not a role, a group, a name or an address.
 //
-// What is kept is that id and role (CollectionName). Which server, which audience and which role are the
+// What is kept is that id, the subject field and the role (CollectionName). Which server, which audience and which role are the
 // deployment's, never the model's.
 package signin
 
@@ -35,6 +37,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -161,6 +164,20 @@ type claims struct {
 
 // Verify answers who a token says is calling, and until when.
 func (v *Verifier) Verify(ctx context.Context, token string) (callerID string, until time.Time, err error) {
+	subject, until, err := v.subject(ctx, token)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return CallerID(v.cfg.Issuer, subject), until, nil
+}
+
+// subjects are what an owner may be called, where a deployment names a subject
+// field: nothing that only looks like another, and no colon, which the system's
+// own names have ("reactor:billing").
+var subjects = regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$")
+
+// subject answers what the server calls the person a token is for.
+func (v *Verifier) subject(ctx context.Context, token string) (subject string, until time.Time, err error) {
 	// read before anything is trusted, and only to leave other tokens alone:
 	// this program's own name no issuer, and must not wait on the server
 	var said jwt.RegisteredClaims
@@ -180,6 +197,8 @@ func (v *Verifier) Verify(ctx context.Context, token string) (callerID string, u
 		return "", time.Time{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	case c.Subject == "":
 		return "", time.Time{}, fmt.Errorf("%w: it names nobody", ErrInvalid)
+	case v.cfg.SubjectField != "" && !subjects.MatchString(c.Subject):
+		return "", time.Time{}, fmt.Errorf("%w: what it calls the person cannot be an owner here", ErrInvalid)
 	case c.Act != nil:
 		return "", time.Time{}, fmt.Errorf("%w: somebody acts for the person it names", ErrInvalid)
 	case c.Events != nil:
@@ -187,7 +206,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (callerID string, u
 		// RFC 8417): it tells of a person, it does not speak for them
 		return "", time.Time{}, fmt.Errorf("%w: it is a notice, not a sign-in", ErrInvalid)
 	}
-	return CallerID(v.cfg.Issuer, c.Subject), c.ExpiresAt.Time, nil
+	return c.Subject, c.ExpiresAt.Time, nil
 }
 
 const (
@@ -195,8 +214,9 @@ const (
 	idLength  = len("signin-") + 32
 )
 
-// CallerID is a person's id in this program: what events record as the actor,
-// and what an owner is compared with. It is kept in event stores for good, so
+// CallerID is the id of a person's row in this program, and, where no
+// Config.SubjectField is named, what events record as the actor and what an
+// owner is compared with. It is kept in event stores for good, so
 // it never changes for one issuer and subject, and changing either makes
 // another person. The prefix keeps it from ever being a local account's id.
 func CallerID(issuer, subject string) string {

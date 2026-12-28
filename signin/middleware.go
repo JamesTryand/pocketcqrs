@@ -106,7 +106,7 @@ func Register(e *core.ServeEvent, v *Verifier) {
 			if token == "" {
 				return re.Next()
 			}
-			id, until, err := v.Verify(re.Request.Context(), token)
+			subject, until, err := v.subject(re.Request.Context(), token)
 			switch {
 			case errors.Is(err, ErrNotOurs):
 				return re.Next()
@@ -127,7 +127,7 @@ func Register(e *core.ServeEvent, v *Verifier) {
 			if shut(re.Request.URL.Path) {
 				return re.ForbiddenError("Someone signed in elsewhere has no account here.", nil)
 			}
-			rec, err := v.record(re.App, id)
+			rec, err := v.record(re.App, subject)
 			if err != nil {
 				return re.InternalServerError("", err)
 			}
@@ -148,10 +148,11 @@ func Register(e *core.ServeEvent, v *Verifier) {
 
 // record is the caller's row, made the first time they call and changed only
 // when the deployment gives another role.
-func (v *Verifier) record(app core.App, id string) (*core.Record, error) {
+func (v *Verifier) record(app core.App, subject string) (*core.Record, error) {
+	id := CallerID(v.cfg.Issuer, subject)
 	want := map[string]string{v.cfg.RoleField: v.cfg.Role}
 	if v.cfg.SubjectField != "" {
-		want[v.cfg.SubjectField] = id
+		want[v.cfg.SubjectField] = subject
 	}
 	rec, err := app.FindRecordById(CollectionName, id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -178,12 +179,23 @@ func (v *Verifier) record(app core.App, id string) (*core.Record, error) {
 	}
 	if err := app.Save(rec); err != nil {
 		// two first calls at once: the other one made it
-		if made, again := app.FindRecordById(CollectionName, id); again == nil && made.GetString(v.cfg.RoleField) == v.cfg.Role {
+		if made, again := app.FindRecordById(CollectionName, id); again == nil && holds(made, want) {
 			return made, nil
 		}
 		return nil, fmt.Errorf("signin: %w", err)
 	}
 	return rec, nil
+}
+
+// holds reports a row that says all of want: one still naming somebody by an
+// older id would put that id in events for good.
+func holds(rec *core.Record, want map[string]string) bool {
+	for field, value := range want {
+		if rec.GetString(field) != value {
+			return false
+		}
+	}
+	return true
 }
 
 // bearer mirrors PocketBase's own reading of the header.

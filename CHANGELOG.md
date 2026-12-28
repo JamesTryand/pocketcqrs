@@ -3,6 +3,28 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.48.0 — one person, one id
+
+### Changed
+
+- **With `--cqrsSubjectField`, a command's `actor` is what that field holds,** as read rules and ownership through a read
+  model already were. Before, an owner in an aggregate's own state (`requiredOwnership.stateField`) was compared with the
+  record's id, so an owner another program named was refused their own. A caller whose record has no such field, or a blank
+  one, is recorded as `<collection>:<record id>` and owns nothing, as in read rules: a bare record id can be chosen by whoever
+  registers, and could be somebody's subject. Nothing changes without the flag. In Go, `gateway.Config.SubjectField`.
+- **A sign-in passed on by a frontend fills that field with the sign-in server's own id for the person,** not one made here,
+  so every program that server signs people in to knows them by the same id. A row v0.47.0 made is put right at the person's
+  next call. A subject that is not 1 to 128 letters, digits, dots, dashes and underscores is refused where the field is named.
+
+**Upgrading a program that uses `--cqrsSubjectField`:** new events name a caller by that id, old ones by the record's, and
+nothing links them. If a decider of yours compares `command.actor` with something recorded earlier, that no longer matches; nor do
+rows owned by a `signin-…` id v0.47.0 gave somebody. An `http` function's `request.auth.id` is still the record's id.
+
+### Fixed
+
+- A caller known by an id that begins `reactor:`, `extcall:` or `system:` is refused (`403`): the events would have said the
+  system did it.
+
 ## v0.47.0 — a sign-in passed on by a frontend
 
 ### Added
