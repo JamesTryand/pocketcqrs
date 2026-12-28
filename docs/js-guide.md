@@ -413,7 +413,10 @@ dropped on the next reload (same as deleting it).
 - Effect functions are at-least-once; make them idempotent.
 - No `Date`/`Math.random` in deciders — time and randomness are inputs
   (`command.now`, event metadata), not ambient state.
-- No snapshotting; long streams fold from position 0.
+- No automatic snapshotting; a stream folds from position 0. A stream that
+  would never end can be split into periods, each closing one bringing its
+  state forward to the next (`//@continues`, `//@carriesTo` in
+  [directives](reference/directives.md#continues-command-field)).
 - Historical commands are not persisted — validation covers the
   "prior events" half of the harness (see `dryrun extract`).
 - **No outbound network access** unless the server was started with
