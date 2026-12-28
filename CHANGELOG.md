@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased — a stream continued by another, its state brought forward (schema 6.6.0)
+## v0.44.0 — a stream continued by another, its state brought forward (schema 6.6.0)
 
 ### Added
 

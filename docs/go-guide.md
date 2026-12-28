@@ -210,7 +210,8 @@ StateVersion: "1", // change it whenever State or Evolve changes
 - Closing it keeps its state at sequence 0 of the new stream, and a replay starts
   there. The closed stream refuses every command, and is kept.
 - A sequence 0 is written once. After `StateVersion` changes, streams already
-  brought forward replay the older stream each time: right, but slower.
+  brought forward replay the older ones too, until they are closed themselves,
+  which writes a fresh state for the next: right, but slower until then.
 - `State` must read back from its own JSON: an unexported or `json:"-"` field is
   refused at closing.
 
