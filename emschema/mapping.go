@@ -676,6 +676,10 @@ func (m *mapper) command(agg, id string, c Command, eventIDs []string, once, req
 	} else if declared && policy.Declares() {
 		out.Authorize = &policy
 	}
+	// what a request for it must carry (//@request)
+	if r := commandRequest(m.doc, id); r.Asks() {
+		out.Request = &r
+	}
 	for _, evID := range eventIDs {
 		ev := m.doc.Events[evID]
 		m.eventAggregate[evID] = agg

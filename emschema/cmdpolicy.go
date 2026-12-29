@@ -97,6 +97,36 @@ func CommandPolicy(doc *Document, id string) (cmdauth.Policy, bool, error) {
 	return policy, true, nil
 }
 
+// CommandRequests is what a request for each of doc's commands must carry,
+// keyed as CommandPolicies is: what the OpenAPI file made from doc calls
+// required. A command with no aggregate tag is left out: one imported with
+// --aggregate has a route, but nothing in the document says which.
+func CommandRequests(doc *Document) map[cmdauth.Key]cmdauth.Request {
+	out := map[cmdauth.Key]cmdauth.Request{}
+	for id, cmd := range doc.Commands {
+		if r := commandRequest(doc, id); cmd.Aggregate != "" && r.Asks() {
+			out[cmdauth.Key{Aggregate: LowerFirst(scaffold.SanitizeName(cmd.Aggregate)), Command: TypeName(cmd.Name, id)}] = r
+		}
+	}
+	return out
+}
+
+func commandRequest(doc *Document, id string) cmdauth.Request {
+	var r cmdauth.Request
+	whens := acceptedWhens(doc, id)
+	for _, f := range doc.Commands[id].Fields {
+		name := scaffold.SanitizeName(f.Name)
+		if !mayBeLeftOut(f, whens) {
+			r.Needs = append(r.Needs, name)
+		}
+		// the first, as everywhere: a second names something else
+		if f.IDAttribute && r.ID == "" {
+			r.ID = name
+		}
+	}
+	return r
+}
+
 // ErasureRequestPolicy reads doc's dataSubjects.erasure: who may request a
 // subject's erasure. Nil when the document declares none, and then no one
 // may. doc should already be lint-clean (see lintDataSubjects).

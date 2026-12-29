@@ -97,9 +97,11 @@ func TestStockServerEnforcesCommandPermissions(t *testing.T) {
 		t.Fatalf("anonymous: want 401 as before, got %d", status)
 	}
 
-	// a reload that declares NoteTicket's permission too takes effect
+	// a reload that declares NoteTicket's permission too takes effect, and
+	// what it must carry, which holds for a superuser as well
 	withNote := strings.Replace(permTicket, "//@authorize OpenTicket",
-		"//@authorize NoteTicket {\"RequiredRole\":[\"operator\"]}\n//@authorize OpenTicket", 1)
+		"//@request NoteTicket {\"id\":\"ticketId\"}\n//@request OpenTicket {\"needs\":[\"ticketId\"]}\n"+
+			"//@authorize NoteTicket {\"RequiredRole\":[\"operator\"]}\n//@authorize OpenTicket", 1)
 	if err := os.WriteFile(filepath.Join(h.FunctionsDir, "ticket.js"), []byte(withNote), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -114,5 +116,8 @@ func TestStockServerEnforcesCommandPermissions(t *testing.T) {
 	}
 	if status, body := send(operator, "t7", "NoteTicket"); status != http.StatusOK {
 		t.Fatalf("after reload, operator: want 200, got %d %s", status, body)
+	}
+	if status, body := send(h.Token, "t8", "OpenTicket"); status != http.StatusBadRequest || !strings.Contains(body, "the command is missing") {
+		t.Fatalf("after reload, a superuser's request without its ticketId: want 400, got %d %s", status, body)
 	}
 }

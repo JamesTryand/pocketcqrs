@@ -145,6 +145,15 @@ type Config struct {
 	// all when cfg.Forward is set (the destination decides; see the top of
 	// RegisterRoutes's handler).
 	Authorize func(re *core.RequestEvent, aggregate, command, id string, payload []byte) (bool, error)
+	// Request, when set, says what is wrong with a request as its command's
+	// document describes it (cmdauth.Request: a field it needs is missing, or
+	// its id is not the one it is sent to), and the answer is 400 with that.
+	// "" lets it through. It is asked just before the decision: after
+	// Authorize, so a caller who may not send a command learns nothing about
+	// it, and after an Idempotency-Key's saved answer, so what was accepted
+	// stays accepted. It is no permission: a superuser's request is checked
+	// too. Nil: nothing is checked. Not consulted when Forward is set.
+	Request func(aggregate, command, id string, payload []byte) string
 }
 
 // ErasureRefused is the answer to a dataSubject command when nothing has
@@ -349,6 +358,15 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 				}
 				_ = cfg.Idempotency.Save(context.WithoutCancel(re.Request.Context()), idemKey, idemHash, http.StatusOK, raw)
 				return re.Blob(http.StatusOK, "application/json", raw)
+			}
+		}
+
+		// not for the answer of a call out: what it tells of has happened, and
+		// a refusal here would lose it
+		external := re.Auth != nil && (caller.Names{ExternalCallers: cfg.ExternalCallerCollection}).External(re.Auth)
+		if cfg.Request != nil && !external {
+			if wrong := cfg.Request(aggregate, cmdName, id, payload); wrong != "" {
+				return problem(re, http.StatusBadRequest, wrong, nil)
 			}
 		}
 

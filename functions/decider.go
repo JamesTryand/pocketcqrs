@@ -34,6 +34,9 @@ type DeciderSpec struct {
 	// Authorize is the optional //@authorize declaration: command -> who
 	// may send it. Nil or empty: no command of this decider is checked.
 	Authorize map[string]cmdauth.Policy
+	// Requests is the optional //@request declaration: command -> what a
+	// request for it must carry.
+	Requests map[string]cmdauth.Request
 	// StateVersion, Continues and CarriesTo are decider.Decider's, from
 	// //@stateVersion (the source's own hash without one), //@continues and
 	// //@carriesTo.
@@ -53,6 +56,18 @@ func CommandPolicies(deciders map[string]*DeciderSpec) map[cmdauth.Key]cmdauth.P
 	for _, spec := range deciders {
 		for cmd, p := range spec.Authorize {
 			out[cmdauth.Key{Aggregate: spec.Aggregate, Command: cmd}] = p
+		}
+	}
+	return out
+}
+
+// CommandRequests is what each command of the active JS deciders must carry
+// (//@request), for the gateway, keyed as CommandPolicies is.
+func CommandRequests(deciders map[string]*DeciderSpec) map[cmdauth.Key]cmdauth.Request {
+	out := map[cmdauth.Key]cmdauth.Request{}
+	for _, spec := range deciders {
+		for cmd, r := range spec.Requests {
+			out[cmdauth.Key{Aggregate: spec.Aggregate, Command: cmd}] = r
 		}
 	}
 	return out

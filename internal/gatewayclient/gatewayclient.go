@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -106,8 +107,9 @@ func (c *Client) Dispatch(ctx context.Context, cmd Command) (*Result, error) {
 		payload = json.RawMessage(`{}`)
 	}
 
-	url := fmt.Sprintf("%s/api/cqrs/%s/%s/%s", c.baseURL, cmd.Aggregate, cmd.ID, cmd.Name)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	// an id may hold a / or a ?, and would otherwise name another stream
+	to := c.baseURL + "/api/cqrs/" + url.PathEscape(cmd.Aggregate) + "/" + url.PathEscape(cmd.ID) + "/" + url.PathEscape(cmd.Name)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("gatewayclient: building request: %w", err)
 	}
@@ -123,13 +125,13 @@ func (c *Client) Dispatch(ctx context.Context, cmd Command) (*Result, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("gatewayclient: %s %s: %w", http.MethodPost, url, err)
+		return nil, fmt.Errorf("gatewayclient: %s %s: %w", http.MethodPost, to, err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("gatewayclient: reading response from %s: %w", url, err)
+		return nil, fmt.Errorf("gatewayclient: reading response from %s: %w", to, err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -140,7 +142,7 @@ func (c *Client) Dispatch(ctx context.Context, cmd Command) (*Result, error) {
 		Events []events.Event `json:"events"`
 	}
 	if err := json.Unmarshal(body, &decoded); err != nil {
-		return nil, fmt.Errorf("gatewayclient: decoding response from %s: %w", url, err)
+		return nil, fmt.Errorf("gatewayclient: decoding response from %s: %w", to, err)
 	}
 	return &Result{Status: resp.StatusCode, Events: decoded.Events}, nil
 }

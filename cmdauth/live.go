@@ -13,7 +13,22 @@ import (
 // authorization changes with the code that decides it, never separately.
 // The zero value is an empty table: every command allowed.
 type Live struct {
-	table atomic.Pointer[map[Key]Policy]
+	table    atomic.Pointer[map[Key]Policy]
+	requests atomic.Pointer[map[Key]Request]
+}
+
+// SetRequests replaces what each command must carry, as Set does the
+// policies. Nil or empty means no command is checked for it.
+func (l *Live) SetRequests(requests map[Key]Request) {
+	l.requests.Store(&requests)
+}
+
+// Requests is the current table of what each command must carry.
+func (l *Live) Requests() map[Key]Request {
+	if r := l.requests.Load(); r != nil {
+		return *r
+	}
+	return nil
 }
 
 // Set replaces the table. Nil or empty means no command has a policy.

@@ -3,6 +3,28 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased
+
+### Added
+
+- **The gateway refuses a request its command's document does not describe** (`400`, nothing stored): a field not marked
+  `optional` is absent or `null`, or the `idAttribute` field is not the id in the address. Before, a generated decider read
+  the missing field as empty and recorded an event with a hole in it, or one naming another stream. It is what the OpenAPI file
+  already called required: a field that an accepted scenario leaves out may be left out. It holds for every caller, a superuser too, and is checked after who may send the command and after
+  an `Idempotency-Key`'s saved answer. What a reactor, a link or a call out's answer sends is not checked, nor what
+  `--cqrsExternalCallerCollection`'s callers send over HTTP.
+- `//@request <Command> <JSON>`, written by `schema import`; `h.DeclareCommands(doc)` in a program of your own;
+  `gateway.Config.Request` and `authorize.Requests` for a host that wires its own.
+
+### Fixed
+
+- An outside caller's answer (`cmd/extcaller`) for an id holding a `/` or a `?` went to another stream: the id is now escaped.
+
+### Changed
+
+- **Before upgrading,** look for a caller that leaves out a field the document does not call `optional`: mark the field
+  `optional`, or send it. JavaScript deciders are checked once imported again; a Go program's as soon as it is upgraded.
+
 ## v0.50.0 — a search says when it cannot read a term
 
 ### Fixed

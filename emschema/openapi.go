@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jamestryand/pocketcqrs/cmdauth"
@@ -237,15 +238,21 @@ func (w *openAPI) commandDef(agg, name string) (string, Command) {
 // program takes the command without it.
 func (w *openAPI) commandFields(id string, def Command) []Field {
 	out := append([]Field{}, def.Fields...)
+	whens := acceptedWhens(w.doc, id)
 	for i, f := range out {
 		out[i].Name = scaffold.SanitizeName(f.Name)
-		for _, when := range w.acceptedWhens(id) {
-			if _, sent := when.fields[f.Name]; !sent {
-				out[i].Optional = true
-			}
-		}
+		out[i].Optional = mayBeLeftOut(f, whens)
 	}
 	return out
+}
+
+// mayBeLeftOut: the document calls the field optional, or shows the command
+// accepted without it.
+func mayBeLeftOut(f Field, whens []acceptedWhen) bool {
+	return f.Optional || slices.ContainsFunc(whens, func(w acceptedWhen) bool {
+		_, sent := w.fields[f.Name]
+		return !sent
+	})
 }
 
 func idFieldNote(fields []Field) string {
@@ -330,8 +337,8 @@ type acceptedWhen struct {
 
 // acceptedWhens are the document's own examples of the command being accepted
 // that say what it carried.
-func (w *openAPI) acceptedWhens(id string) (out []acceptedWhen) {
-	for _, s := range w.doc.Slices {
+func acceptedWhens(doc *Document, id string) (out []acceptedWhen) {
+	for _, s := range doc.Slices {
 		for _, sc := range s.Scenarios {
 			if sc.Kind != KindStateChange {
 				continue
@@ -352,7 +359,7 @@ func (w *openAPI) acceptedWhens(id string) (out []acceptedWhen) {
 func (w *openAPI) accepted(id string, def Command) object {
 	out := object{}
 	var seen []any
-	for _, a := range w.acceptedWhens(id) {
+	for _, a := range acceptedWhens(w.doc, id) {
 		var v any
 		if json.Unmarshal(a.data, &v) != nil || containsEqual(seen, v) {
 			continue

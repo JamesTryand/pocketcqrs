@@ -1065,6 +1065,7 @@ func Run(opts Options) {
 		}
 		policies := functions.CommandPolicies(c.JSDeciders)
 		c.CommandPolicies.Set(policies)
+		c.CommandPolicies.SetRequests(functions.CommandRequests(c.JSDeciders))
 		if len(policies) > 0 {
 			logger.Info("command permissions enforced at the gateway", "commands", len(policies))
 		}
@@ -1243,6 +1244,8 @@ func Run(opts Options) {
 		gatewayCfg.Authorize = authorize.StockWith(authorize.StockConfig{
 			Live: c.CommandPolicies, Fixed: h.policies, RoleField: roleField, SubjectField: subjectField,
 			ErasureRequest: h.erasureRequest, SubjectCommand: h.AuthorizeSubjectCommand})
+		// and what each must carry, as its document says
+		gatewayCfg.Request = authorize.Requests(c.CommandPolicies, h.requests)
 		gatewayCfg.SubjectField = subjectField
 		gateway.RegisterRoutes(e, c.Registry, gatewayCfg)
 		// the verify oracle answers on every node (a secondary delegates to

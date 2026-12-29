@@ -169,6 +169,16 @@ automation's reactor sends goes through the registry in-process and is not
 checked. On the Go target the host wires `authorize.Authorizer` into
 its own `gateway.Config.Authorize`, as before.
 
+### What a request must carry
+
+A command's fields not marked `optional`, and its `idAttribute` field naming the
+id it is sent to, become a [`//@request`](reference/directives.md#request-command-json)
+line on the JS target and are read from the document by `h.DeclareCommands` on the
+Go target. The gateway refuses any other request (`400`) before it is decided. So
+mark a field `optional` when a caller may leave it out, or show it in a scenario
+that is accepted. It covers requests from
+outside, not what an automation or a link sends. verify does not check it.
+
 ### Refusals
 
 A command's `refuseWhen` rules (3.10.0, numeric operators 3.11.0) are

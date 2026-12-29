@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -181,6 +182,17 @@ func declaration(name string, t triggers) (*Declaration, error) {
 		for cmd := range t.authorize {
 			if len(t.commands) > 0 && !known[cmd] {
 				return nil, fmt.Errorf("functions: %s: //@authorize names command %q, which is not in //@commands", name, cmd)
+			}
+		}
+	}
+
+	if len(t.requests) > 0 {
+		if t.decider == "" {
+			return nil, fmt.Errorf("functions: %s: //@request requires //@trigger decider", name)
+		}
+		for cmd := range t.requests {
+			if len(t.commands) > 0 && !slices.Contains(t.commands, cmd) {
+				return nil, fmt.Errorf("functions: %s: //@request names command %q, which is not in //@commands", name, cmd)
 			}
 		}
 	}
@@ -457,6 +469,7 @@ func buildDeciderSpec(rt *GojaRuntime, filename, src string, t triggers, hand st
 		Transforms:   t.transforms,
 		Hooks:        t.hooks,
 		Authorize:    t.authorize,
+		Requests:     t.requests,
 		StateVersion: stateVersion,
 		Continues:    t.continues,
 		CarriesTo:    t.carriesTo,
@@ -495,6 +508,8 @@ type triggers struct {
 	// //@authorize <Command> <policy JSON> (optional): who may send the
 	// command, enforced by the stock server's gateway; keyed by command
 	authorize map[string]cmdauth.Policy
+	// //@request <Command> <JSON> (optional): what a request for it must carry
+	requests map[string]cmdauth.Request
 	// //@stateVersion <version>, //@continues <Command> <field> and
 	// //@carriesTo <EventType> <field> (optional): decider.Decider's fields
 	stateVersion string
@@ -506,7 +521,7 @@ func (t triggers) empty() bool {
 	return len(t.eventTypes) == 0 && !t.isHTTP && t.cron == "" && t.projection == "" && len(t.schemas) == 0 &&
 		t.decider == "" && len(t.handles) == 0 && len(t.commands) == 0 && len(t.transforms) == 0 &&
 		len(t.reactor) == 0 && len(t.dispatches) == 0 && t.target == "" && t.rows == nil && len(t.produces) == 0 && len(t.rules) == 0 &&
-		t.hand == "" && len(t.hooks) == 0 && len(t.authorize) == 0
+		t.hand == "" && len(t.hooks) == 0 && len(t.authorize) == 0 && len(t.requests) == 0
 }
 
 // parseTriggers scans the leading comment lines for //@ directives.
@@ -627,6 +642,27 @@ func parseTriggers(src string) (triggers, error) {
 				return t, fmt.Errorf("//@authorize declared twice for command %q", cmd)
 			}
 			t.authorize[cmd] = policy
+		case "request":
+			// //@request <Command> <JSON>: the fields a request for it must
+			// carry, and the one that is its stream's id (cmdauth.Request)
+			cmd, says, ok := strings.Cut(strings.TrimSpace(strings.TrimPrefix(rest, "request")), " ")
+			if !ok || cmd == "" || strings.TrimSpace(says) == "" {
+				return t, fmt.Errorf("//@request wants: request <Command> <JSON>")
+			}
+			if !validName.MatchString(cmd) {
+				return t, fmt.Errorf("//@request: %q is not a command name", cmd)
+			}
+			r, err := cmdauth.DecodeRequest(says)
+			if err != nil {
+				return t, fmt.Errorf("//@request %s: %w", cmd, err)
+			}
+			if _, dup := t.requests[cmd]; dup {
+				return t, fmt.Errorf("//@request declared twice for command %q", cmd)
+			}
+			if t.requests == nil {
+				t.requests = map[string]cmdauth.Request{}
+			}
+			t.requests[cmd] = r
 		case "handles":
 			t.handles = append(t.handles, fields[1:]...)
 		case "commands":

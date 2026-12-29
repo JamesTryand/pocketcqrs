@@ -115,6 +115,9 @@ type Command struct {
 	// Emitted as an //@authorize line, which the stock server enforces at
 	// its gateway. Nil: anyone the gateway admits, as before.
 	Authorize *cmdauth.Policy `json:"authorize,omitempty"`
+	// Request is what a request for the command must carry, emitted as an
+	// //@request line. Nil: not checked.
+	Request *cmdauth.Request `json:"request,omitempty"`
 }
 
 // Event is one event a command may record.
@@ -918,6 +921,16 @@ func (d Domain) decider() string {
 			panic(fmt.Sprintf("scaffold: encoding the policy of %s: %v", c.Name, err))
 		}
 		fmt.Fprintf(&b, "//@authorize %s %s\n", c.Name, policy)
+	}
+	for _, c := range d.Commands {
+		if c.Request == nil || !c.Request.Asks() {
+			continue
+		}
+		says, err := c.Request.Encode()
+		if err != nil {
+			panic(fmt.Sprintf("scaffold: encoding what %s must carry: %v", c.Name, err)) // plain strings
+		}
+		fmt.Fprintf(&b, "//@request %s %s\n", c.Name, says)
 	}
 	b.WriteString("//\n")
 	fmt.Fprintf(&b, "// %s — generated slice. The shape is right; the RULES are yours:\n", d.Aggregate)

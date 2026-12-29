@@ -350,6 +350,7 @@ func (s *State) reloadFunctions(ctx context.Context, functionsDir string) (*Relo
 	if s.CommandPolicies != nil {
 		policies := functions.CommandPolicies(newManaged)
 		s.CommandPolicies.Set(policies)
+		s.CommandPolicies.SetRequests(functions.CommandRequests(newManaged))
 		report.CommandPolicies = len(policies)
 	}
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/spf13/cobra"
@@ -81,6 +82,7 @@ type Host struct {
 	checkpoints    consumers.CheckpointStore
 	projections    []projections.Projection
 	policies       map[cmdauth.Key]cmdauth.Policy
+	requests       map[cmdauth.Key]cmdauth.Request
 	erasureRequest *cmdauth.ErasureRequestPolicy
 	closers        []io.Closer
 	callOuts       *outbox.Store
@@ -152,7 +154,9 @@ func (h *Host) AddReactor(r reactors.Reactor) {
 // DeclareCommands enforces the command permissions an EventModel document
 // declares (requiredRole, fieldGatedRole, requiredOwnership, scope) at the
 // gateway, beside those the JS deciders declare, and admits RequestErasure as
-// its dataSubjects.erasure says. Call it from Register, once per document.
+// its dataSubjects.erasure says. The gateway also refuses a request for one of
+// its commands that lacks a field the document does not call optional, or names
+// another id than the one it is sent to (cmdauth.Request). Call it from Register, once per document.
 // Unlike the JS deciders' table it is not replaced by a hot reload: compiled
 // code does not reload. A command no document names stays allowed.
 func (h *Host) DeclareCommands(doc *emschema.Document) error {
@@ -168,6 +172,15 @@ func (h *Host) DeclareCommands(doc *emschema.Document) error {
 			return fmt.Errorf("command %s.%s is declared twice", k.Aggregate, k.Command)
 		}
 		h.policies[k] = p
+	}
+	if h.requests == nil {
+		h.requests = map[cmdauth.Key]cmdauth.Request{}
+	}
+	for k, r := range emschema.CommandRequests(doc) {
+		if other, dup := h.requests[k]; dup && !reflect.DeepEqual(other, r) {
+			return fmt.Errorf("command %s.%s is declared twice, and not alike", k.Aggregate, k.Command)
+		}
+		h.requests[k] = r
 	}
 	rule, err := emschema.ErasureRequestPolicy(doc)
 	if err != nil {

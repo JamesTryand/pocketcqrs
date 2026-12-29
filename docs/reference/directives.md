@@ -414,6 +414,37 @@ It reloads with its decider (maintenance mode), and the reload report's
 `commandPolicies` counts the commands now checked. A Go embedder that sets its
 own `gateway.Config.Authorize` is unaffected: only the stock server reads it.
 
+## `//@request <Command> <JSON>`
+
+Optional, decider files only. Says what a request for `<Command>` must carry; the
+gateway refuses any other with `400`, before it is decided and before anything is
+stored. A command no `//@request` names is not checked.
+
+```
+//@request BuyOffering {"id":"purchaseId","needs":["purchaseId","offeringId"]}
+```
+
+- `needs`: the fields it cannot be without. One that is absent, `null` or spelt
+  another way is missing. Empty words are a value: the command's own rules refuse
+  them, in their own words.
+- `id`: the field holding the id of the stream it is sent to, which must be the
+  `{id}` in the address.
+
+The schema importer writes it from the command's fields: every one not marked
+`optional` nor left out by a scenario that is accepted, and the first marked
+`idAttribute`, which is what the [OpenAPI file](../schema.md) calls required. In a
+program of your own, `h.DeclareCommands(doc)` does the same, for the commands that
+carry an `aggregate` tag: one placed by `--aggregate` is not checked there.
+
+It is no permission, so it holds for a **superuser** too. It is checked after
+who may send the command, and after an `Idempotency-Key`'s saved answer, so what
+was accepted stays accepted. It is for requests from outside: what a reactor, a
+link or a call out's answer sends goes through the registry and is decided as it
+comes, since nobody is there to be refused. So is what a caller in
+`--cqrsExternalCallerCollection` sends over HTTP.
+
+Malformed lines are refused at load, as `//@authorize`'s are.
+
 ## `//@transform <Type> <from> <to>`
 
 Declares an upcaster for event `<Type>` from version `<from>` to `<to>`

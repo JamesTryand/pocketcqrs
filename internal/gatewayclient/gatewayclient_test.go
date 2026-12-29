@@ -132,3 +132,19 @@ func isErrStatus(err error, target **ErrStatus) bool {
 	}
 	return false
 }
+
+// An id may hold a / or a ?: the command still goes to that stream, not another.
+func TestDispatch_AnIDIsSentWhole(t *testing.T) {
+	var id string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/cqrs/{aggregate}/{id}/{command}", func(w http.ResponseWriter, r *http.Request) {
+		id = r.PathValue("id")
+		w.Write([]byte(`{"events":[]}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	const want = "a/b?c%2Fd"
+	if _, err := New(srv.URL, "tok", 2*time.Second).Dispatch(t.Context(), Command{Aggregate: "task", ID: want, Name: "Create"}); err != nil || id != want {
+		t.Fatalf("reached %q (%v)", id, err)
+	}
+}

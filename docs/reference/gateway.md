@@ -41,7 +41,7 @@ conformance probe). In short:
 | status | when | the caller |
 | --- | --- | --- |
 | `200` | decided: `{ "events": [...] }`, the appended envelopes, each with `type`, `aggregate`, `aggregateId`, `data` and `metadata` as JSON objects. No events is `"events": []`, never `null` | done |
-| `400` | refused by the decider (its message, verbatim, in `detail`) — **only** an error the decider's `decide` itself returned or threw — or a malformed command: a `"$pii"` object in the body, an `Idempotency-Key` over 200 characters | final: the same request gets the same answer until the stream changes |
+| `400` | refused by the decider (its message, verbatim, in `detail`) — **only** an error the decider's `decide` itself returned or threw — or a malformed command: a `"$pii"` object in the body, an `Idempotency-Key` over 200 characters, or a request [its document does not describe](directives.md#request-command-json) (a field it needs is missing, or it names another id than the one in the address) | final: the same request gets the same answer until the stream changes |
 | `401` | no credential, or one that does not verify | final |
 | `403` | the caller may not send it: a configured `Authorize` hook refused it (the refusing declaration's own message when it names one, a command `scope`'s `message`), an ownership rule in the decider, or an erasure command with no policy wired | final |
 | `404` | unknown aggregate | final |
