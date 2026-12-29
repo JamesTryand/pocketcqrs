@@ -168,6 +168,16 @@ func build(t *testing.T, pkg, out string) string {
 	if err := copyExecutable(builtOnce(t, pkg), out); err != nil {
 		t.Fatalf("copying the %s binary: %v", pkg, err)
 	}
+	// Runs once the program is stopped and before TempDir clears its folder:
+	// Windows can hold a stopped program's file for longer than TempDir waits,
+	// and a test that had passed then failed.
+	t.Cleanup(func() {
+		for until := time.Now().Add(30 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			if err := os.Remove(out); err == nil || os.IsNotExist(err) {
+				return
+			}
+		}
+	})
 	return out
 }
 
