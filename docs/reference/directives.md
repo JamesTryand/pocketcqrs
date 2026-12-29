@@ -427,8 +427,8 @@ stored. A command no `//@request` names is not checked.
 - `needs`: the fields it cannot be without. One that is absent, `null` or spelt
   another way is missing. Empty words are a value: the command's own rules refuse
   them, in their own words.
-- `id`: the field holding the id of the stream it is sent to, which must be the
-  `{id}` in the address.
+- `id`: the field holding the id of the stream it is sent to. When sent, it must
+  be the `{id}` in the address; whether it may be left out is for `needs` to say.
 
 The schema importer writes it from the command's fields: every one not marked
 `optional` nor left out by a scenario that is accepted, and the first marked
@@ -439,9 +439,10 @@ carry an `aggregate` tag: one placed by `--aggregate` is not checked there.
 It is no permission, so it holds for a **superuser** too. It is checked after
 who may send the command, and after an `Idempotency-Key`'s saved answer, so what
 was accepted stays accepted. It is for requests from outside: what a reactor, a
-link or a call out's answer sends goes through the registry and is decided as it
-comes, since nobody is there to be refused. So is what a caller in
-`--cqrsExternalCallerCollection` sends over HTTP.
+link or an in-process call out's answer sends goes through the registry and is
+decided as it comes, since nobody is there to be refused. So is what a caller in
+`--cqrsExternalCallerCollection` sends over HTTP. A caller of outside services
+(`cmd/extcaller`) signed in any other way is checked like anyone else.
 
 Malformed lines are refused at load, as `//@authorize`'s are.
 

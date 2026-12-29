@@ -420,7 +420,9 @@ Outside a module it writes only the aggregates and prints the lines instead.
   `requiredRole`, `fieldGatedRole`, `requiredOwnership` and `scope` at the
   gateway beside the JS deciders' `//@authorize` lines. A hot reload, which
   replaces only the JS table, keeps them. A command no document names stays
-  allowed.
+  allowed. The same call has the gateway refuse (`400`) a request without a field
+  the document needs, or naming another id than the one in the address
+  ([what a request must carry](schema.md#what-a-request-must-carry)).
 - **Read models' collections.** `h.EnsureCollections` creates them, and adds
   later columns, the way a JS projection's `//@schema` is reconciled: additive
   only, typed (`text`, `number`, `bool`, `date`, `json`; a personal-data

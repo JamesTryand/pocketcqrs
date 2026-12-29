@@ -92,7 +92,8 @@ is the extension point — it returns `nil` by default; a real deployment adds i
 Pair it with `gateway.Config.ExternalCallerCollection` (`--cqrsExternalCallerCollection`) and a
 service-account record (see `pocketcqrs-extensions`' `service_accounts`/`cmd/serviceaccount`) so its
 dispatches get a recognizable `"extcall:<name>"` actor stamp and carry `Causation-Id`/`Correlation-Id`
-headers, instead of a raw, unlabeled record id.
+headers, instead of a raw, unlabeled record id. Such a caller's commands are also not checked for
+[what a request must carry](docs/reference/directives.md#request-command-json): they tell of what has happened.
 
 ## Status
 

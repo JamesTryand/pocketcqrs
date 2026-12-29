@@ -175,8 +175,9 @@ A command's fields not marked `optional`, and its `idAttribute` field naming the
 id it is sent to, become a [`//@request`](reference/directives.md#request-command-json)
 line on the JS target and are read from the document by `h.DeclareCommands` on the
 Go target. The gateway refuses any other request (`400`) before it is decided. So
-mark a field `optional` when a caller may leave it out, or show it in a scenario
-that is accepted. It covers requests from
+mark a field `optional` when a caller may leave it out (a scenario that is accepted
+without it does the same). A JavaScript decider is checked once imported again, and on the Go target a command placed
+by `--aggregate` (no `aggregate` tag) is not checked. It covers requests from
 outside, not what an automation or a link sends. verify does not check it.
 
 ### Refusals
@@ -493,7 +494,8 @@ pocketcqrs schema openapi model.eventmodel.json --lang go --out openapi.json
   stream; `js` (the default) is PocketBase's record API.
 - **What it can't know:** a refusal decided in hand-written code is there only when an `error` scenario shows it, and
   its status is then given as `400`. A field is `required` when the document doesn't call it optional and no accepted
-  scenario leaves it out; the server does not check for it. It names no server. It describes the generated program: a page or service in front
+  scenario leaves it out; the gateway [refuses a request without it](#what-a-request-must-carry), where it was given what
+  a command needs. It names no server. It describes the generated program: a page or service in front
   of it has an API of its own, and the platform's own routes (administration, erasure) are in the gateway reference.
 
 It is made from the model, so write it again when the model changes; the same model always gives the same file.

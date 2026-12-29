@@ -134,7 +134,7 @@ func GenerateGoWiring(w GoWiring, domains []Domain) (string, error) {
 	b.WriteString("// deciders, projections, searches and reactors.\n")
 	b.WriteString("func (d *Domain) Register(h *host.Host) error {\n")
 	b.WriteString("\tdoc, err := emschema.Parse(\"" + w.ModelFile + "\", model)\n\tif err != nil {\n\t\treturn err\n\t}\n")
-	b.WriteString("\t// who may send each command, and who may ask for an erasure, as the document says\n")
+	b.WriteString("\t// who may send each command and what it must carry, and who may ask for an erasure, as the document says\n")
 	b.WriteString("\tif err := h.DeclareCommands(doc); err != nil {\n\t\treturn err\n\t}\n")
 	b.WriteString("\tif err := h.EnsureCollections(Collections()...); err != nil {\n\t\treturn err\n\t}\n")
 	if hasPII {

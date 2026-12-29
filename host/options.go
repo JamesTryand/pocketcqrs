@@ -155,7 +155,7 @@ func (h *Host) AddReactor(r reactors.Reactor) {
 // declares (requiredRole, fieldGatedRole, requiredOwnership, scope) at the
 // gateway, beside those the JS deciders declare, and admits RequestErasure as
 // its dataSubjects.erasure says. The gateway also refuses a request for one of
-// its commands that lacks a field the document does not call optional, or names
+// its commands that lacks a field the document needs (emschema.CommandRequests), or names
 // another id than the one it is sent to (cmdauth.Request). Call it from Register, once per document.
 // Unlike the JS deciders' table it is not replaced by a hot reload: compiled
 // code does not reload. A command no document names stays allowed.

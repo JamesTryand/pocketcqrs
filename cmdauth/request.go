@@ -7,13 +7,13 @@ import (
 )
 
 // Request is what a command sent from outside must carry, as its document
-// says: every field it does not call optional, and, in its id field, the id
-// it is sent to. The gateway refuses any other request before it is decided
-// (400), so no event is recorded with a hole in it, or naming somebody else's
-// stream.
+// says: every field it neither calls optional nor shows accepted without,
+// and, in its id field, the id it is sent to. The gateway refuses any other
+// request before it is decided (400), so no event is recorded with a hole in
+// it, or naming somebody else's stream.
 //
 // It is for requests from outside only. What the program sends itself (a
-// reaction, a link, a call out's answer), and what its own caller of outside
+// reaction, a link, an in-process call out's answer), and what its own caller of outside
 // services sends over HTTP (gateway.Config.ExternalCallerCollection), has nobody to hand a refusal back to,
 // and refusing one would lose what already happened, so it is decided as it
 // comes.
