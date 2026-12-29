@@ -135,7 +135,7 @@ A read model's generated route (package `queryroute`; Go target). The GET takes
 its terms in the query string: a plain column's value as a filter, a `match`
 filter's search, `page`, `perPage` (at most 500) and `sort` (`-` for
 descending). The POST takes **the same terms as a JSON object body**, each value
-a string or a number, one per term (a list is a `400`), at most 64 KiB (`413`
+a string, a number, `true` or `false`, one per term (a list is a `400`), at most 64 KiB (`413`
 over it); an empty body is no terms. It answers exactly what the GET answers:
 the same access rules, self-access, paging, reveals, errors and body. A body
 that is not a JSON object is a `400`.
@@ -151,8 +151,11 @@ a deployment turns it on without code: set the environment variable
 serves refuses it (dotnetcqrs reads `Cqrs:RefusePersonalTermsInUrl` from
 configuration the same way). Unset, or any other value, leaves the host's own
 setting. The live route (server-sent events, see
-[personal data](../personal-data.md#watching-it-live)) is GET only and not
-affected by the option.
+[personal data](../personal-data.md#watching-it-live)) refuses it too, since v0.36.0.
+
+**A term is read as its column holds it** (v0.50.0): `true` or `false` (or `1`, `0`) for a yes or no, a number for a number, and
+for a date either a day, `2026-12-28`, which finds all of that day in UTC, or a moment, `2026-12-28T09:30:00Z`. Nothing at all
+finds the rows with no date. Anything else is a `400` naming the term.
 
 Auth: a token is required (`401` without one); who sees which rows is the read
 model's declaration, described in [personal data](../personal-data.md#reading-it-back).

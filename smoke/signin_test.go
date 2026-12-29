@@ -73,6 +73,20 @@ func TestAFrontendPassesOnASignIn(t *testing.T) {
 	if raw, _ := io.ReadAll(resp.Body); !strings.Contains(string(raw), `"subject":"somebody"`) {
 		t.Errorf("an http function is told another caller: %d %s", resp.StatusCode, raw)
 	}
+	// a subject of only spaces would be nobody to a command and somebody to a read rule
+	var users struct {
+		Fields []map[string]any `json:"fields"`
+	}
+	h.apiOK(http.MethodGet, "/api/collections/users", nil, &users)
+	h.apiOK(http.MethodPatch, "/api/collections/users", jsonBody(map[string]any{
+		"fields": append(users.Fields, map[string]any{"name": "subject", "type": "text"})}), nil)
+	for subject, want := range map[string]int{"  ": http.StatusBadRequest, "ann-1": http.StatusOK} {
+		status, body := h.api(http.MethodPost, "/api/collections/users/records", jsonBody(map[string]any{"subject": subject,
+			"email": "a" + strings.TrimSpace(subject) + "@example.com", "password": "perm-pass-1234", "passwordConfirm": "perm-pass-1234"}), nil)
+		if status != want {
+			t.Errorf("storing the subject %q: %d %s", subject, status, body)
+		}
+	}
 	if status, body := send("s2", token("another-app")); status != http.StatusUnauthorized {
 		t.Errorf("another application's token: %d %s", status, body)
 	}

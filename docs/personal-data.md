@@ -63,7 +63,7 @@ Each read model gets a generated route spec (`<collection>_query.go`) served by 
 - **Erased values** read `{"$redacted":true}`, distinct from `null`.
 - **A pii column can't be filtered or sorted on** (`400`): it is ciphertext.
 - **A query can be a POST.** `POST /api/cqrs/rm/{collection}` takes the GET's query terms as a
-  JSON object body (`{"email":"a@b.example","perPage":20}`, each value a string or a number) and
+  JSON object body (`{"email":"a@b.example","perPage":20}`, each value a string, a number, true or false) and
   answers exactly what the GET does. **Send a search by a personal field this way**, so the term
   is never in a URL (access logs, proxies, browser history). `Config.RefusePersonalTermsInURL`
   (off by default) makes a GET searching a personal field a `400` naming POST; it will be turned

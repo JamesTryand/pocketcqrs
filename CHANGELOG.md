@@ -3,6 +3,22 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.50.0 — a search says when it cannot read a term
+
+### Fixed
+
+- **A read route (`/api/cqrs/rm/{collection}`, its `POST`, `QUERY` and `/live`) reads a term as its column holds it.** `true` or
+  `false` for a yes or no, in an address or a body; a day, `2026-12-28`, for all of that day in UTC; a moment as RFC 3339 or
+  as a row shows it. Before, `?paid=true` and `?day=2026-12-28` found nothing and said nothing, and `{"paid":true}` was refused.
+  `1` and `0` still do, and a whole moment. An empty date finds the rows with none.
+- **A caller's subject id of only spaces is not stored** (`--cqrsSubjectField`), in any auth collection: a command took such a
+  caller for nobody, and a read rule for somebody with that id. One stored before is refused at its next save, not changed.
+
+### Changed
+
+- A term its column cannot hold (`?paid=yes`, `?cost=two`, `?day=2026-12`) is `400`, naming the term. It was an empty page.
+- The OpenAPI file says `true` or `false`, and a day or a moment. A client made from an older one keeps working.
+
 ## v0.49.1 — a retry under its key is applied once
 
 ### Fixed

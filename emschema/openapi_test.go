@@ -325,7 +325,7 @@ func TestOpenAPISaysWhoIsForbidden(t *testing.T) {
 }
 
 // The terms are what the read route compares with (queryroute's
-// TestPlainTermsForYesNoAndDates): 1 or 0, and a moment written whole.
+// TestATermIsReadAsItsColumn): true or false, and a day or a moment.
 func TestOpenAPITermsAreWhatTheRouteTakes(t *testing.T) {
 	doc, err := Load(fixture(t, "examples/read-access.json"))
 	if err != nil {
@@ -336,10 +336,10 @@ func TestOpenAPITermsAreWhatTheRouteTakes(t *testing.T) {
 	doc.ReadModels["tickets"] = rm
 	api := openAPIDoc(t, doc, "go")
 	terms := at(t, api, "paths", "/api/cqrs/rm/tickets", "post", "requestBody", "content", "application/json", "schema", "properties")
-	if got := at(t, terms, "urgent", "enum"); !reflect.DeepEqual(got, []any{0.0, 1.0}) {
-		t.Errorf("a yes or no is searched by %v, want 0 or 1", got)
+	if got := at(t, terms, "urgent", "type"); got != "boolean" {
+		t.Errorf("a yes or no is searched by %v, want true or false", got)
 	}
-	if about := at(t, terms, "openedOn", "description").(string); !strings.Contains(about, "00:00:00.000Z") {
+	if about := at(t, terms, "openedOn", "description").(string); !strings.Contains(about, "2026-12-28`") || !strings.Contains(about, "T09:30:00Z") {
 		t.Errorf("a date does not say how to write it: %s", about)
 	}
 	// an id nothing has set reads as empty text, which is no uuid

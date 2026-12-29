@@ -556,9 +556,9 @@ func (w *openAPI) read(paths *object, rm scaffold.ReadModel) {
 		about, schema := "Only rows whose `"+f.Name+"` is this.", fieldType(f, true)
 		switch f.Type { // what the route compares with, not what a row shows
 		case "boolean":
-			about, schema = about+" 1 for yes, 0 for no.", object{{"type", "integer"}, {"enum", []any{0, 1}}}
+			about, schema = about+" true or false.", object{{"type", "boolean"}}
 		case "date", "dateTime":
-			about += " Write the whole of it, as `2026-12-28 00:00:00.000Z`; anything shorter finds nothing."
+			about += " A day (`2026-12-28`) finds all of that day, in UTC; a moment (`2026-12-28T09:30:00Z`) finds that moment."
 		}
 		term(f.Name, about, schema)
 	}

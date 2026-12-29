@@ -5,7 +5,7 @@
 //
 // A query is a GET with its terms in the query string, or a POST with the
 // same terms as a JSON object body ({"email":"a@b.example","perPage":20}:
-// each value a string or a number, one per term; 64 KiB at most), so a
+// each value a string, a number, true or false, one per term; 64 KiB at most), so a
 // search by a personal field never has to be in a URL. Both answer the
 // same: the same access rules, paging, reveals, errors and body. A body
 // that is not such an object is 400. Config.RefusePersonalTermsInURL
@@ -44,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -51,10 +52,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/jamestryand/pocketcqrs/kms"
 	"github.com/jamestryand/pocketcqrs/pii"
@@ -142,8 +145,8 @@ type Config struct {
 	// the search as POST (its terms in the body), so a person's email or
 	// address never sits in a URL, where access logs, proxies and browser
 	// history keep it. Off by default while callers move to POST; it will
-	// be turned on once they have (decided 2026-11-21). The live route is
-	// not affected. Register also turns it on when the environment variable
+	// be turned on once they have (decided 2026-11-21). The live route
+	// is refused the same. Register also turns it on when the environment variable
 	// RefusePersonalTermsInURLEnv is "1" or "true", so a deployment whose
 	// host builds Config in generated code can switch it on; the variable
 	// never turns it off.
@@ -400,7 +403,11 @@ func answer(re *core.RequestEvent, spec Spec, cfg Config, terms url.Values) (int
 		return http.StatusOK, map[string]any{"items": []map[string]any{}, "page": page, "perPage": perPage}
 	}
 
-	filter, queryParams, sortExpr, page, perPage, err := parseQuery(query, spec)
+	col, err := re.App.FindCachedCollectionByNameOrId(spec.Collection)
+	if err != nil {
+		return failed(http.StatusInternalServerError, "query failed: "+err.Error())
+	}
+	filter, queryParams, sortExpr, page, perPage, err := parseQuery(query, spec, col)
 	if err != nil {
 		return failed(http.StatusBadRequest, err.Error())
 	}
@@ -497,7 +504,7 @@ func personalTermsInURL(spec Spec, cfg Config, query url.Values) string {
 const maxQueryBody = 64 << 10
 
 // servePost answers a query whose terms are a JSON object body instead of
-// the query string: the same keys, each value a string or a number.
+// the query string: the same keys, each value a string, a number, true or false.
 func servePost(re *core.RequestEvent, spec Spec, cfg Config) error {
 	terms, status, msg := termsOf(re)
 	if status != 0 {
@@ -509,7 +516,7 @@ func servePost(re *core.RequestEvent, spec Spec, cfg Config) error {
 // termsOf reads a POST query's body as the query string it stands for. An
 // empty body is no terms, as on the command route.
 func termsOf(re *core.RequestEvent) (url.Values, int, string) {
-	const notObject = "the body must be a JSON object of query terms, each a string or a number"
+	const notObject = "the body must be a JSON object of query terms, each a string, a number, true or false"
 	raw, err := io.ReadAll(http.MaxBytesReader(re.Response, re.Request.Body, maxQueryBody))
 	var tooBig *http.MaxBytesError
 	switch {
@@ -541,10 +548,12 @@ func termsOf(re *core.RequestEvent) (url.Values, int, string) {
 			terms.Set(k, v)
 		case json.Number:
 			terms.Set(k, v.String())
+		case bool:
+			terms.Set(k, strconv.FormatBool(v))
 		default:
 			// the query string takes one value per term, so a list is refused
 			// rather than read as its first value
-			return nil, http.StatusBadRequest, fmt.Sprintf("'%s' must be a string or a number", k)
+			return nil, http.StatusBadRequest, fmt.Sprintf("'%s' must be a string, a number, true or false", k)
 		}
 	}
 	return terms, 0, ""
@@ -617,8 +626,9 @@ func hasRole(roles []string, role string) bool {
 // parseQuery turns query params into a PocketBase filter over plain
 // columns. Column names only ever come from the spec, values only ever
 // travel as bound params. A pii column can't be filtered or sorted on; an
-// unknown param is an error rather than silently ignored.
-func parseQuery(q map[string][]string, spec Spec) (filter []string, params dbx.Params, sortExpr string, page, perPage int, err error) {
+// unknown param is an error rather than silently ignored, and so is a value
+// its column cannot hold: compared as it is, it would find nothing.
+func parseQuery(q map[string][]string, spec Spec, col *core.Collection) (filter []string, params dbx.Params, sortExpr string, page, perPage int, err error) {
 	params = dbx.Params{}
 	page, perPage = 1, defaultPerPage
 	plain := map[string]bool{}
@@ -658,11 +668,57 @@ func parseQuery(q map[string][]string, spec Spec) (filter []string, params dbx.P
 			return nil, nil, "", 0, 0, fmt.Errorf("'%s' is personal data and is stored encrypted, so it cannot be used as a query filter", name)
 		case plain[name]:
 			p := "p" + strconv.Itoa(i)
-			filter = append(filter, name+" = {:"+p+"}")
-			params[p] = val
+			var expr string
+			if expr, err = compare(col.Fields.GetByName(name), name, val, p, params); err != nil {
+				return nil, nil, "", 0, 0, err
+			}
+			filter = append(filter, expr)
 		default:
 			return nil, nil, "", 0, 0, fmt.Errorf("unknown query parameter '%s'", name)
 		}
 	}
 	return filter, params, sortExpr, page, perPage, nil
+}
+
+// instants are the ways a term may write a moment: as RFC 3339, or as a row shows it.
+var instants = []string{time.RFC3339, "2006-01-02 15:04:05Z07:00"}
+
+// compare is the filter for one term, its value read as what the column holds and bound under p.
+func compare(field core.Field, name, val, p string, params dbx.Params) (string, error) {
+	equal := name + " = {:" + p + "}"
+	switch field.(type) {
+	case *core.BoolField:
+		switch strings.ToLower(val) {
+		case "true", "1":
+			params[p] = true
+		case "false", "0":
+			params[p] = false
+		default:
+			return "", fmt.Errorf("'%s' must be true or false", name)
+		}
+	case *core.NumberField:
+		n, err := strconv.ParseFloat(val, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return "", fmt.Errorf("'%s' must be a number", name)
+		}
+		params[p] = n
+	case *core.DateField:
+		if val == "" { // no date yet
+			return name + " = ''", nil
+		}
+		if day, err := time.Parse(time.DateOnly, val); err == nil { // the whole of it
+			params[p], params[p+"end"] = day.Format(types.DefaultDateLayout), day.AddDate(0, 0, 1).Format(types.DefaultDateLayout)
+			return "(" + name + " >= {:" + p + "} && " + name + " < {:" + p + "end})", nil
+		}
+		for _, layout := range instants {
+			if at, err := time.Parse(layout, val); err == nil {
+				params[p] = at.UTC().Format(types.DefaultDateLayout)
+				return equal, nil
+			}
+		}
+		return "", fmt.Errorf("'%s' must be a day (2026-12-28) or a moment (2026-12-28T09:30:00Z)", name)
+	default:
+		params[p] = val
+	}
+	return equal, nil
 }

@@ -779,6 +779,7 @@ func Run(opts Options) {
 	// registering it here changes nothing about who can reach any existing
 	// route.
 	users.RegisterCollection()
+	users.RefuseBlankSubject(app, &subjectField)
 
 	// background loops share one context, stopped by the termination hook;
 	// built before bootstrap so an embedder's Register can start its own on it
