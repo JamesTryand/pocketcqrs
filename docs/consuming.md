@@ -165,12 +165,13 @@ holding a token indefinitely.
 An `eventmodelschema` document may declare a read model's `scopes` (a
 semi-join query param resolved through another read model) or `filters` (a
 `dateRange` param narrowing one of the read model's own fields, schema
-2.4.0). **Neither generates an HTTP route.** Every read model is already
+2.4.0). **Neither generates an HTTP route.** On the stock server every read model is already
 served generically at `GET /api/collections/{collection}/records`, and
 PocketBase's own `filter=` query syntax covers both shapes directly —
 confirmed against a real read-model collection carrying both a relation
 field and a date field (`functions.TestPocketBaseFilterCoversScopesAndDateRange`),
-not assumed from the plain unscoped example above.
+not assumed from the plain unscoped example above. (A Go program has generated read routes instead,
+which close the record API where rows are not for everybody: [gateway reference](reference/gateway.md#read-models).)
 
 **A `scopes` semi-join is a relation-traversal filter.** If the read model's
 own column is a `relation(<target>)` field (`//@schema`; see
@@ -201,7 +202,7 @@ range.** `readModel.filters`' `presets` (`last7Days` / `lastCalendarMonth` /
 // client-side (or a small server-side helper with the same table) —
 // resolve a named preset to concrete bounds, then build an ordinary filter=
 function dateRangeBounds(preset, custom) {
-  const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00.000Z';
+  const fmt = d => d.toISOString().slice(0, 10);
   const today = new Date();
   switch (preset) {
     case 'last7Days': {

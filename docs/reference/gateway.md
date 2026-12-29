@@ -154,7 +154,7 @@ setting. The live route (server-sent events, see
 [personal data](../personal-data.md#watching-it-live)) refuses it too, since v0.36.0.
 
 **A term is read as its column holds it** (v0.50.0): `true` or `false` (or `1`, `0`) for a yes or no, a number for a number, and
-for a date either a day, `2026-12-28`, which finds all of that day in UTC, or a moment, `2026-12-28T09:30:00Z`. Nothing at all
+for a date either a day, `2026-12-28`, which finds all of that day in UTC, or a moment, `2026-12-28T09:30:00Z` or as a row shows it. Nothing at all
 finds the rows with no date. Anything else is a `400` naming the term.
 
 Auth: a token is required (`401` without one); who sees which rows is the read
