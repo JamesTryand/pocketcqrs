@@ -60,7 +60,7 @@ func (d Domain) keepsKnown() bool {
 		for _, o := range c.Outcomes {
 			for _, fields := range o.Set {
 				for _, v := range fields {
-					if ref, ok := v.(SetRef); ok && ref.Side == "state" {
+					if ref, ok := v.(SetRef); ok && ref.Side == "state" && ref.Add == 0 {
 						return true
 					}
 				}

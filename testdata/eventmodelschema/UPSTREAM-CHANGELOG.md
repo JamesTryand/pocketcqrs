@@ -3,6 +3,17 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## 6.8.0 — a number counted up or down
+
+Additive: every 6.7.x document is a 6.8.0 document.
+
+- **An outcome's `set` may count:** `{"state": name, "plus": n}` puts so many more than the state keeps on the event, and
+  `{"state": name, "minus": n}` so many fewer. `n` is a whole number of at least 1, written in the document. Both fields are
+  `integer` or `long`; JSON Schema can't look a field up, so a generator refuses any other.
+- **A state field no event has set counts as 0 there,** and only there. A plain copy still leaves the event field unset, and a
+  condition still reads it as unset.
+- Example: `schema/examples/counting.json`.
+
 ## 6.7.1 — a row is named by text
 
 Words only: no document that validates stops validating.

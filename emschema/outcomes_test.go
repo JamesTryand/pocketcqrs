@@ -1,6 +1,8 @@
 package emschema
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -117,6 +119,100 @@ func TestSetCopiesRun(t *testing.T) {
 	for id, r := range goRes {
 		if !r.Passed || r.Hand || strings.Contains(r.Detail, "differs") {
 			t.Errorf("go %s: %s", id, r.Detail)
+		}
+	}
+}
+
+// Upstream's example of 6.8.0 on both targets: one more, one fewer, a number
+// never set counted from 0, and one counted down to 0 kept as a number.
+func TestCountingRuns(t *testing.T) {
+	doc, mapped := loadMapped(t, fixture(t, "examples/counting.json"))
+	js, err := Verify(doc, mapped, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	goRes := goVerify(t, doc, mapped, "")
+	if len(js) != 8 || len(goRes) != 8 {
+		t.Fatalf("want 8 scenarios on each target, got %d and %d", len(js), len(goRes))
+	}
+	for _, r := range js {
+		if !r.Passed || r.Hand {
+			t.Errorf("js %s: %s", r.ScenarioID, r.Detail)
+		}
+	}
+	for id, r := range goRes {
+		if !r.Passed || r.Hand {
+			t.Errorf("go %s: %s", id, r.Detail)
+		}
+	}
+}
+
+// Each thing a count may not be, on the example: a count of the command, of a
+// number that is not whole, of a field nothing sets, of personal data, and an
+// amount that is not a whole one of at least 1.
+func TestCountingRefusals(t *testing.T) {
+	raw, err := os.ReadFile(fixture(t, "examples/counting.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const was = `"left": {
+                "state": "left",
+                "plus": 1
+              }`
+	for name, c := range map[string]struct{ old, new, want string }{
+		"as it is":           {was, was, ""},
+		"by more than one":   {was, `"left": {"state": "left", "plus": 12}`, ""},
+		"of nothing":         {was, `"left": {"state": "gone", "plus": 1}`, "no event of aggregate"},
+		"of the command":     {was, `"left": {"command": "bookId", "plus": 1}`, "/slices/1/outcomes/0/set"},
+		"both":               {was, `"left": {"state": "left", "plus": 1, "minus": 1}`, "/slices/1/outcomes/0/set"},
+		"by nothing":         {was, `"left": {"state": "left", "plus": 0}`, "/slices/1/outcomes/0/set"},
+		"by a part":          {was, `"left": {"state": "left", "plus": 0.5}`, "/slices/1/outcomes/0/set"},
+		"not a whole number": {`"type": "integer"`, `"type": "decimal"`, "a count is integer or long"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := strings.Replace(string(raw), c.old, c.new, 1)
+			if c.old != c.new && text == string(raw) {
+				t.Fatal("the example no longer has what this changes")
+			}
+			path := t.TempDir() + "/doc.json"
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := Load(path)
+			if err == nil {
+				_, err = Map(doc, Options{})
+			}
+			if c.want == "" && err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("want a refusal saying %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+// The strict reader says each in words of its own, whatever the schema said.
+func TestSetRefCounts(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"state":"left","plus":2}`:           `{"plus":2,"state":"left"}`,
+		`{"state":"left","minus":1}`:          `{"minus":1,"state":"left"}`,
+		`{"state":"left"}`:                    `{"state":"left"}`,
+		`{"command":"n","plus":1}`:            "only a number the state keeps",
+		`{"state":"left","plus":1,"minus":1}`: "not both",
+		`{"state":"left","minus":0}`:          "at least 1",
+		`{"state":"left","plus":-1}`:          "at least 1",
+	} {
+		ref, err := setRef([]byte(in))
+		got := ""
+		if err != nil {
+			got = err.Error()
+		} else {
+			b, _ := json.Marshal(ref)
+			got = string(b)
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("%s: want %q, got %q", in, want, got)
 		}
 	}
 }

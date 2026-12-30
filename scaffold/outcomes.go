@@ -30,15 +30,35 @@ type Outcome struct {
 // SetRef is a set value that copies (schema 6.4.0): the value of Field in
 // the aggregate's state as folded before the command (Side "state") or in
 // the command (Side "command"). A state field no event has set leaves the
-// event field unset. Copies only: no expressions.
+// event field unset.
+//
+// Add counts (schema 6.8.0): so many more than the state's number, or, below
+// zero, so many fewer. A state field no event has set counts as 0 there, so
+// the event field is always given. Of the state only; no expressions.
 type SetRef struct {
 	Side  string
 	Field string
+	Add   int64
 }
 
-// MarshalJSON writes the schema's form, {"state": name} or {"command": name}.
+// counted is a counted number's change as both languages write it, " + 1".
+func (r SetRef) counted() string {
+	if r.Add < 0 {
+		return fmt.Sprintf(" - %d", -r.Add)
+	}
+	return fmt.Sprintf(" + %d", r.Add)
+}
+
+// MarshalJSON writes the schema's form, {"state": name} or {"command": name},
+// with plus or minus when it counts.
 func (r SetRef) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string]string{r.Side: r.Field})
+	out := map[string]any{r.Side: r.Field}
+	if r.Add > 0 {
+		out["plus"] = r.Add
+	} else if r.Add < 0 {
+		out["minus"] = -r.Add
+	}
+	return json.Marshal(out)
 }
 
 // OutcomeHook is the hand-written condition of command c's outcome i.
@@ -135,6 +155,10 @@ func (d Domain) checkSetRefs(add func(string, ...any), c Command, i int, o Outco
 				add("command %q outcome %d: set copies %q of event %q from command field %q, which the command does not carry", c.Name, i, f, e, ref.Field)
 			case source.PII || target.PII:
 				add("command %q outcome %d: set copies personal data (%s %q to %q of event %q); a model never holds personal data", c.Name, i, ref.Side, ref.Field, f, e)
+			case ref.Add != 0 && ref.Side != "state":
+				add("command %q outcome %d: set counts %q of event %q from the command; only a number the state keeps is counted", c.Name, i, f, e)
+			case ref.Add != 0 && (source.Type != "number" || target.Type != "number"):
+				add("command %q outcome %d: set counts state field %q (%s) into %q of event %q (%s); only numbers are counted", c.Name, i, ref.Field, source.Type, f, e, target.Type)
 			case source.Type != target.Type:
 				add("command %q outcome %d: set copies %s field %q (%s) into %q of event %q (%s)", c.Name, i, ref.Side, ref.Field, source.Type, f, e, target.Type)
 			}
@@ -215,7 +239,8 @@ func jsOutcomeEvents(c Command, i int, o Outcome) string {
 
 // jsSetLiteral is an outcome's set values as a JS object literal: a literal
 // as itself, a copy (schema 6.4.0) as the state's or the command's field,
-// which JSON leaves out when it is unset.
+// which JSON leaves out when it is unset, a count (schema 6.8.0) as the
+// state's number and what is added, an unset one counting as 0.
 func jsSetLiteral(set map[string]any) string {
 	names := make([]string, 0, len(set))
 	for k := range set {
@@ -227,6 +252,9 @@ func jsSetLiteral(set map[string]any) string {
 		key, _ := json.Marshal(k)
 		if ref, ok := set[k].(SetRef); ok {
 			parts[i] = string(key) + ": " + jsRefusalField(ref.Side, ref.Field)
+			if ref.Add != 0 {
+				parts[i] = string(key) + ": (" + jsRefusalField(ref.Side, ref.Field) + " || 0)" + ref.counted()
+			}
 			continue
 		}
 		lit, _ := json.Marshal(set[k])
@@ -344,6 +372,10 @@ func goOutcomeEvent(b *strings.Builder, v string, e Event, set map[string]any, f
 		switch {
 		case !ok:
 			fmt.Fprintf(b, "\t\t\t\t%sData.%s = %s\n", v, ExportName(k), goLiteral(set[k]))
+		case ref.Add != 0:
+			// counted from the state as folded before the command; the zero
+			// value is what a field no event has set counts as (schema 6.8.0)
+			fmt.Fprintf(b, "\t\t\t\t%sData.%s = s.%s%s\n", v, ExportName(k), ExportName(ref.Field), ref.counted())
 		case ref.Side == "state":
 			// the state as folded before the command (schema 6.4.0)
 			fmt.Fprintf(b, "\t\t\t\t%sData.%s = s.%s\n", v, ExportName(k), ExportName(ref.Field))
@@ -361,15 +393,15 @@ func goOutcomeEvent(b *strings.Builder, v string, e Event, set map[string]any, f
 	}
 	fmt.Fprintf(b, "\t\t\t\t%sBytes, err := json.Marshal(%sData)\n\t\t\t\tif err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", v, v)
 	// a field nobody gave stays out (schema 6.4.0): a literal is always
-	// given; a state copy when an event set the field; a command copy, and
-	// every other field, when the command gave it
+	// given, and so is a count (6.8.0); a state copy when an event set the
+	// field; a command copy, and every other field, when the command gave it
 	fmt.Fprintf(b, "\t\t\t\tif %sBytes, err = unsetKeep(%sBytes, func(k string) bool {\n", v, v)
 	if len(names) > 0 {
 		b.WriteString("\t\t\t\t\tswitch k {\n")
 		for _, k := range names {
 			ref, ok := set[k].(SetRef)
 			switch {
-			case !ok:
+			case !ok || ref.Add != 0:
 				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn true\n", k)
 			case ref.Side == "state":
 				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn s.Known[%q] != nil\n", k, ref.Field)

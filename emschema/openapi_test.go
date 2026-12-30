@@ -381,7 +381,7 @@ func TestOpenAPIUsesTheNamesTheProgramReads(t *testing.T) {
 
 // Every worked example is described, in both languages where both generate it.
 func TestOpenAPIDescribesEveryExample(t *testing.T) {
-	for _, name := range []string{"brought-forward", "conditional-outcomes", "notes-and-questions", "for-each-row", "hand-projection", "minimal",
+	for _, name := range []string{"brought-forward", "conditional-outcomes", "counting", "notes-and-questions", "for-each-row", "hand-projection", "minimal",
 		"outcome-copies", "repeated-outcomes", "rows-per-list-item", "several-key-fields",
 		"state-ownership", "web-name"} {
 		for _, lang := range []string{"go", "js"} {

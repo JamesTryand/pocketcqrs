@@ -155,3 +155,4 @@ this bump declares `"1.0.0"` while being a v2 document, and a genuine v1
 document with a `translation` slice declares the same. Shape is the only thing
 that distinguishes them, and it stays correct whatever the header says. The
 version is now worth *reporting*; it is still not worth *trusting*.
+- **6.8.0** (2026-12-30): both schema copies, the changelog and `examples/counting.json`, copied from its release.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/jamestryand/pocketcqrs/scaffold"
 )
@@ -146,6 +147,8 @@ func (m *mapper) mapOutcomes(s Slice, eventIDs []string, events []scaffold.Event
 							m.rep.errorf("%s: set gives field %q of event %q %s: %v", where(i), name, id, string(raw), err)
 						case field.PII:
 							m.rep.errorf("%s: set copies into personal-data field %q of event %q; a model never holds personal data", where(i), name, id)
+						case ref.Add != 0 && !m.countsWhole(where(i), id, name, ref.Field):
+							// said there
 						default:
 							values[field.Name] = ref
 						}
@@ -171,21 +174,71 @@ func (m *mapper) mapOutcomes(s Slice, eventIDs []string, events []scaffold.Event
 	return out
 }
 
+// countsWhole: a count (schema 6.8.0) is of whole numbers, so the event's
+// field and the state's, on every event of the aggregate that carries it, are
+// integer or long. The scaffold folds every number to one type, so it is
+// checked here; that the state field exists at all is checked there.
+func (m *mapper) countsWhole(where, eventID, fieldName, stateField string) bool {
+	whole := func(id, name string) bool {
+		for _, f := range m.doc.Events[id].Fields {
+			if scaffold.SanitizeName(f.Name) == scaffold.SanitizeName(name) && f.Type != "integer" && f.Type != "long" {
+				m.rep.errorf("%s: set counts field %q of event %q from state field %q, but %q of event %q is %s; a count is integer or long",
+					where, fieldName, eventID, stateField, f.Name, id, f.Type)
+				return false
+			}
+		}
+		return true
+	}
+	if !whole(eventID, fieldName) {
+		return false
+	}
+	ids := make([]string, 0, len(m.doc.Events))
+	for id := range m.doc.Events {
+		if m.eventOwners[id] == m.eventOwners[eventID] {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if !whole(id, stateField) {
+			return false
+		}
+	}
+	return true
+}
+
 // setRef reads a set value's object form (schema 6.4.0): {"state": name}
-// or {"command": name}, exactly one, strictly.
+// or {"command": name}, exactly one, strictly; a state's number may be counted
+// with plus or minus, a whole amount of at least 1 (schema 6.8.0).
 func setRef(raw json.RawMessage) (scaffold.SetRef, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var v struct {
 		State   string `json:"state"`
 		Command string `json:"command"`
+		Plus    *int64 `json:"plus"`
+		Minus   *int64 `json:"minus"`
 	}
 	if err := dec.Decode(&v); err != nil {
 		return scaffold.SetRef{}, err
 	}
+	var add int64
+	switch {
+	case v.Plus == nil && v.Minus == nil:
+	case v.Plus != nil && v.Minus != nil:
+		return scaffold.SetRef{}, fmt.Errorf("a count says plus or minus, not both")
+	case v.State == "":
+		return scaffold.SetRef{}, fmt.Errorf("only a number the state keeps is counted")
+	case v.Plus != nil && *v.Plus >= 1:
+		add = *v.Plus
+	case v.Minus != nil && *v.Minus >= 1:
+		add = -*v.Minus
+	default:
+		return scaffold.SetRef{}, fmt.Errorf("a count is of a whole amount of at least 1")
+	}
 	switch {
 	case v.State != "" && v.Command == "":
-		return scaffold.SetRef{Side: "state", Field: scaffold.SanitizeName(v.State)}, nil
+		return scaffold.SetRef{Side: "state", Field: scaffold.SanitizeName(v.State), Add: add}, nil
 	case v.Command != "" && v.State == "":
 		return scaffold.SetRef{Side: "command", Field: scaffold.SanitizeName(v.Command)}, nil
 	}

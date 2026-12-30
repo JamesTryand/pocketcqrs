@@ -3,6 +3,15 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.53.0 — a rule may count
+
+### Added
+
+- **An outcome's `set` counts a number the state keeps** (eventmodelschema 6.8.0): `{"state": "left", "plus": 1}` or `"minus": 1`, in
+  both the JavaScript and the Go a document becomes. A number no event has set counts as 0 there. Until now a count was one line of a
+  hand-written hook, which took its whole event out of the document. The import refuses a count of a command's field, and between fields
+  that are not `integer` or `long`. A document without a count generates the code it did.
+
 ## v0.52.1 — a program that starts to listen later is told what it passed by
 
 ### Fixed

@@ -208,12 +208,17 @@ refused.
 
 A `set` value is a literal, or (6.4.0) a copy: `{"state": "label"}` is the
 aggregate's `label` as folded before the command, `{"command": "carrier"}` the
-command's `carrier`, put under the event's own name for it. Copies only, no
-expressions. The import refuses a copy of a field the aggregate's events (or the
+command's `carrier`, put under the event's own name for it. The import refuses a copy of a field the aggregate's events (or the
 command) do not carry, of another type than the event field, or of personal data
 at either end. A state field no event has set is left out of the event, on both targets
 (Go from v0.38.0; before, Go wrote its zero value). Without copies,
 a value the state holds needed a hand-written hook to reach an event.
+
+A `set` value may also count (6.8.0): `{"state": "left", "plus": 1}` puts one more than the aggregate's `left` on the
+event, and `"minus": 1` one fewer, by any whole amount written in the document. A state field no event has set counts
+as 0 there, so the event always carries the field; a condition still reads it as unset. Nothing stops at 0: a rule
+that may not go below it refuses first. The import refuses a count of a command's field, or between fields that are
+not `integer` or `long`. No other arithmetic.
 
 `when: "hand"` and `repeated` events are **hand-written hooks**: the JS decider
 names them (`//@hand`, `//@hooks`, see the directives reference) and loads them
@@ -674,7 +679,8 @@ lower-camel convention (`Order` → `order`).
 This project reads documents of its vendored schema copy's version
 (`emschema/schema/eventmodeling.schema.json`), and an export declares it: from
 v0.39.0 the mark (`emschema.SchemaVersion`) is read from the copy's own default,
-so the two cannot differ. 6.5.0 is additive: `questions` (above), and a hotspot may
+so the two cannot differ. 6.8.0 is additive: an outcome's `set` may count a number
+the state keeps up or down (Outcomes, above). 6.5.0 is additive: `questions` (above), and a hotspot may
 be pinned to a field, scenario, refusal, expected event or question and say what
 it `settles` and when it was `decided`. 6.4.2 changes the coordinating document only (0.4.0,
 above). 6.4.1 changes no shape: a scenario's field named `null` means unset (verify).
