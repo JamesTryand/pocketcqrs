@@ -300,6 +300,9 @@ func reconcileBase(app core.App, logger func(string, ...any), s *SchemaSpec, def
 // stand under the old key, and the events that made them are past, so with
 // rows the change is refused before anything is touched.
 func (s *SchemaSpec) followKey(app core.App, col *core.Collection) (changed bool, err error) {
+	// a store from before v0.52.0 may have both: its rows are found by the
+	// declared key already, and the other index only stands in the way
+	has := slices.Contains(col.Indexes, s.uniqueIndexSQL())
 	for _, f := range col.Fields.FieldNames() {
 		old := (&SchemaSpec{Collection: s.Collection, Key: f}).uniqueIndexSQL()
 		i := slices.Index(col.Indexes, old)
@@ -310,7 +313,7 @@ func (s *SchemaSpec) followKey(app core.App, col *core.Collection) (changed bool
 		if err != nil {
 			return false, fmt.Errorf("schema %s: counting its rows: %w", s.Collection, err)
 		}
-		if rows > 0 {
+		if rows > 0 && !has {
 			return false, fmt.Errorf("schema %s: its rows are keyed by %q and it now says %q: a view that has rows can't change its key. "+
 				"Give it a new name, and it is filled from the events", s.Collection, f, s.Key)
 		}

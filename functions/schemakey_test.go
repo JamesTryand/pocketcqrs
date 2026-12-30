@@ -59,4 +59,18 @@ func TestAViewsKeyChangesOnlyWhileItHasNoRows(t *testing.T) {
 	if err := ReconcileSchemas(app, keyed("paymentId"), ""); err != nil {
 		t.Fatalf("the key it has: %v", err)
 	}
+
+	// A store an earlier version left with both: its rows are already found by
+	// the declared key, so it starts, and the old index refuses no more rows.
+	col, _ = app.FindCollectionByNameOrId("lines")
+	col.Indexes = append(col.Indexes, "CREATE UNIQUE INDEX idx_lines_lineId ON lines (lineId)")
+	if err := app.Save(col); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileSchemas(app, keyed("lineId"), ""); err != nil {
+		t.Fatalf("both keys, from before: %v", err)
+	}
+	if got := indexes(); !slices.Equal(got, []string{"CREATE UNIQUE INDEX idx_lines_lineId ON lines (lineId)"}) {
+		t.Fatalf("both keys, from before: %v", got)
+	}
 }
