@@ -43,7 +43,7 @@ func (m *mapper) warnRowsUnderAnothersID() {
 			m.rep.warnf("read model %q has a row per %q, but %s carries %q as a field and is recorded under %q: its row is "+
 				"kept under %q, and the next such event there takes it over. If each %q is to have its own row, name it by both: "+
 				"\"rowKeyField\": [%q,%q], and mark a new field of the read model's own with idAttribute to hold the key. Name it by "+
-				"%q alone only if no two streams can carry the same one: otherwise one takes over the other's row",
+				"%q alone only if no two streams can carry the same one (say so in rowsSharedBecause): otherwise one takes over the other's row",
 				id, key, strings.Join(wrong, ", "), key, own, own, key, own, key, key)
 		}
 	}

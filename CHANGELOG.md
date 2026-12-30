@@ -3,6 +3,29 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.55.0 — a shared row says why, and the order of slices changes nothing
+
+### Added
+
+- **A read model whose rows leave out the id of the event's own record says why** (eventmodelschema 6.10.0, `rowsSharedBecause`). Import and
+  verify refuse a document of 6.10.0 or later that says nothing: a second record carrying the same value would write over the first one's row.
+  An earlier document gets a warning and still imports.
+- **A scenario tells cleared from left out:** `"unset": {"left": "cleared"}` or `"leftOut"` on an event of its `then`, or on a command an
+  automation sends. A `null` in `data` still means either. A field the event or command does not have is refused.
+
+### Fixed
+
+- **An automation drawn before the one that records its trigger** was taken to react to its own target's events, so its command was refused:
+  "dispatch does not exist". The order of a document's slices no longer changes what is generated. An event recorded by the commands of
+  several aggregates is taken to be on the one its `aggregate` names, else the first by name; it was the one drawn last.
+- **A `toggle`'s and a `byEvent`'s events must carry a read model's `rowKeyField` too,** as they write its row. Before, such an event stopped the
+  projection when it came. dotnetcqrs refused it already.
+
+### Upgrading
+
+- A Go program whose document has such an automation gets its file in another package of `domain/`, under the same name, so it goes on from
+  where it was. Delete the file left behind in the old package. A JavaScript one keeps its file.
+
 ## v0.54.0 — what a command leaves out stays as it was
 
 ### Fixed

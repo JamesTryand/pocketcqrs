@@ -701,10 +701,7 @@ func (v *verifier) runCommandScenario(s Slice, sc Scenario, res *ScenarioResult)
 	}
 	var notes []string
 	for i, e := range then.Events {
-		if len(e.Data) == 0 {
-			continue
-		}
-		if diff := subsetDiff(e.Data, run.Produced[i].Data); diff != "" {
+		if diff := saidDiff(e.Data, e.Unset, run.Produced[i].Data); diff != "" {
 			notes = append(notes, fmt.Sprintf("%s payload %s", got[i], diff))
 		}
 	}
@@ -772,10 +769,10 @@ func (v *verifier) runAutomationScenario(s Slice, sc Scenario, res *ScenarioResu
 		at := slices.IndexFunc(left, func(d functions.DispatchPreview) bool {
 			id := stringField(want.Data, s.TargetIDField)
 			return d.Command == name && d.Aggregate == v.aggregateOf[name] && (id == "" || id == d.ID) &&
-				(len(want.Data) == 0 || subsetDiff(want.Data, d.Payload) == "")
+				saidDiff(want.Data, want.Unset, d.Payload) == ""
 		})
 		if at < 0 {
-			unsent = append(unsent, name+" "+string(want.Data))
+			unsent = append(unsent, strings.TrimSpace(name+" "+string(want.Data)+unsetWords(want.Unset)))
 			continue
 		}
 		left = slices.Delete(left, at, at+1)
@@ -1555,6 +1552,46 @@ func listDiff(expectedRows []json.RawMessage, actualRows []map[string]any) strin
 // scenario for a reason that is not about the domain.
 func subsetDiff(want, actual json.RawMessage) string {
 	return objectDiff(want, actual, false)
+}
+
+// saidDiff compares what a then says of an event or a command, its data and
+// (schema 6.10.0) how each field it names has no value, with what was produced.
+func saidDiff(want json.RawMessage, unset map[string]string, actual json.RawMessage) string {
+	var diffs []string
+	if len(want) > 0 {
+		if d := subsetDiff(want, actual); d != "" {
+			diffs = append(diffs, d)
+		}
+	}
+	if len(unset) == 0 {
+		return strings.Join(diffs, "; ")
+	}
+	var a map[string]any
+	if err := json.Unmarshal(actual, &a); err != nil {
+		return "produced value is not an object"
+	}
+	for _, k := range sortedKeys(unset) {
+		got, present := a[scaffold.SanitizeName(k)]
+		is := UnsetLeftOut
+		if present {
+			is = UnsetCleared
+		}
+		switch {
+		case got != nil:
+			diffs = append(diffs, fmt.Sprintf("%s = %v, expected %s", k, got, unset[k]))
+		case is != unset[k]:
+			diffs = append(diffs, fmt.Sprintf("%s is %s, expected %s", k, is, unset[k]))
+		}
+	}
+	return strings.Join(diffs, "; ")
+}
+
+func unsetWords(unset map[string]string) string {
+	out := ""
+	for _, k := range sortedKeys(unset) {
+		out += fmt.Sprintf(" (%s %s)", k, unset[k])
+	}
+	return out
 }
 
 // rowDiff is subsetDiff for a read model's row, read as PocketBase serves

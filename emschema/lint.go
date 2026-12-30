@@ -368,9 +368,12 @@ func lintScenarios(doc *Document, s Slice, r *Report) {
 				continue
 			}
 			for _, e := range then.Events {
-				if _, ok := doc.Events[e.EventID]; !ok {
+				ev, ok := doc.Events[e.EventID]
+				if !ok {
 					r.errorf("scenario %q expects event %q, which does not exist", sc.ID, e.EventID)
+					continue
 				}
+				lintUnset(sc.ID, "event", e.EventID, e.Unset, ev.Fields, r)
 			}
 		case KindError:
 			if ref, err := sc.CommandRef(); err != nil {
@@ -395,6 +398,7 @@ func lintScenarios(doc *Document, s Slice, r *Report) {
 				if c.CommandID != s.CommandID {
 					r.errorf("scenario %q expects command %q, but the automation sends %q", sc.ID, c.CommandID, s.CommandID)
 				}
+				lintUnset(sc.ID, "command", c.CommandID, c.Unset, doc.Commands[c.CommandID].Fields, r)
 			}
 		case KindStateView:
 			q, err := sc.ReadModelQuery()
@@ -405,6 +409,16 @@ func lintScenarios(doc *Document, s Slice, r *Report) {
 			if _, ok := doc.ReadModels[q.ReadModelID]; !ok {
 				r.errorf("scenario %q queries read model %q, which does not exist", sc.ID, q.ReadModelID)
 			}
+		}
+	}
+}
+
+// lintUnset: a scenario says how a field of the event or command has no value
+// (schema 6.10.0). A misspelt one would always be left out, so it is refused.
+func lintUnset(scenario, kind, id string, unset map[string]string, fields []Field, r *Report) {
+	for _, f := range sortedKeys(unset) {
+		if !hasField(fields, f) {
+			r.errorf("scenario %q says %q is %s on %s %q, which has no such field", scenario, f, unset[f], kind, id)
 		}
 	}
 }

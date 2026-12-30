@@ -3,8 +3,10 @@ package emschema
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jamestryand/pocketcqrs/scaffold"
@@ -95,9 +97,9 @@ type mapper struct {
 	opts        Options
 	rep         *Report
 	byAggregate map[string]*scaffold.Domain
-	// eventAggregate remembers where each event id landed, so a read model
-	// and a reactor can find the aggregate that owns their events. Built
-	// incrementally as commands are mapped.
+	// eventAggregate remembers where each event id landed, a folded one
+	// too, so a read model can find the aggregate that owns its events.
+	// Built incrementally as commands are mapped.
 	eventAggregate map[string]string
 	// eventOwners resolves which aggregate's stream every produced event
 	// belongs to, statically from each slice's own command tag and
@@ -105,6 +107,9 @@ type mapper struct {
 	// need it for every given event up front, including ones from slices
 	// later in document order.
 	eventOwners map[string]string
+	// recordedBy is eventOwners without the events no slice records: what a
+	// reactor consumes, as an aggregate only tagged may have no commands.
+	recordedBy map[string]string
 	// eventEndsStream marks the ids of events tagged `endsStream: true` in
 	// the source document -- scenarioNetExists needs this to fold a
 	// scenario's `given` into a net "does the stream currently exist"
@@ -150,10 +155,9 @@ func (m *mapper) mapSlices() {
 	m.eventOwners = m.buildEventOwners()
 	m.eventEndsStream = m.buildEventEndsStream()
 	m.checkScenarioStreams()
-	// stateChange slices first, then automations: mapAutomation resolves a
-	// reactor's source aggregate from the incrementally-built eventAggregate
-	// map, and its trigger events are produced by stateChange slices, so
-	// those must map before the automation pass consults it.
+	// stateChange slices first, then automations. Whose stream a trigger is
+	// on comes from recordedBy, made whole beforehand: an automation may be
+	// drawn before the one that records its trigger.
 	for _, s := range m.doc.Slices {
 		if s.Pattern == PatternStateChange {
 			m.mapStateChange(s)
@@ -217,9 +221,14 @@ func (m *mapper) mapFolds() {
 // precondition (a different stream's event, which says nothing about this one).
 func (m *mapper) buildEventOwners() map[string]string {
 	owners := map[string]string{}
+	// recorded by the commands of several aggregates: the one its tag names,
+	// else the first by name, never the one drawn last
 	assign := func(agg string, eventIDs []string) {
 		for _, id := range eventIDs {
-			owners[id] = agg
+			tag := LowerFirst(scaffold.SanitizeName(m.doc.Events[id].Aggregate))
+			if was, ok := owners[id]; !ok || agg == tag || was != tag && agg < was {
+				owners[id] = agg
+			}
 		}
 	}
 	// resolveAggregate is aggregateFor without the report side effects: this
@@ -251,6 +260,7 @@ func (m *mapper) buildEventOwners() map[string]string {
 			}
 		}
 	}
+	m.recordedBy = maps.Clone(owners)
 	// an event no slice produces still belongs to the aggregate it is tagged
 	// with (its decider folds it, see mapFolds): a scenario giving it is
 	// evidence that stream exists
@@ -336,7 +346,7 @@ func (m *mapper) mapAutomation(s Slice) {
 	// that is the stream it consumes, and it may well not be the target
 	source := agg
 	for _, id := range s.TriggerEventIDs {
-		if owner, ok := m.eventAggregate[id]; ok {
+		if owner, ok := m.recordedBy[id]; ok {
 			source = owner
 			break
 		}
@@ -884,7 +894,11 @@ func (m *mapper) mapReadModels() {
 		on := make([]string, 0, len(rm.BuiltFromEventIDs))
 		for _, evID := range rm.BuiltFromEventIDs {
 			on = append(on, m.eventType(evID))
-			if owner, ok := m.eventAggregate[evID]; ok {
+			owner, ok := m.recordedBy[evID] // the same however the slices are drawn
+			if !ok {
+				owner, ok = m.eventAggregate[evID]
+			}
+			if ok {
 				owners[owner] = true
 			}
 		}
@@ -1095,7 +1109,13 @@ func (m *mapper) mapRowKeyField(id string, rm ReadModel) scaffold.RowKey {
 	if len(rm.RowKeyField) == 0 {
 		return nil
 	}
-	evIDs := dedupeIDs(append(append([]string{}, rm.BuiltFromEventIDs...), rm.RemovedByEventIDs...))
+	evIDs := append(append([]string{}, rm.BuiltFromEventIDs...), rm.RemovedByEventIDs...)
+	for _, f := range rm.Fields { // a toggle's and a byEvent's events write the row too; a roll-up names its own
+		if d := f.Derivation; d != nil {
+			evIDs = append(append(append(evIDs, d.OnEventIDs...), d.OffEventIDs...), sortedKeys(d.Values)...)
+		}
+	}
+	evIDs = dedupeIDs(evIDs)
 	var out scaffold.RowKey
 	for _, name := range rm.RowKeyField {
 		out = append(out, scaffold.SanitizeName(name))
@@ -1120,7 +1140,55 @@ func (m *mapper) mapRowKeyField(id string, rm ReadModel) scaffold.RowKey {
 	if len(rm.RowKeyField) > 1 {
 		m.checkJoinedRowKey(id, rm, evIDs)
 	}
+	m.checkSharedRows(id, rm, evIDs)
 	return out
+}
+
+// checkSharedRows (schema 6.10.0): a row named without the id of the stream an
+// event is on can be written by two streams, so the document says why. One
+// written before 6.10.0 was never asked, and is only warned.
+func (m *mapper) checkSharedRows(id string, rm ReadModel, evIDs []string) {
+	var shared []string
+	named := true // every event says which field is its record's id
+	for _, evID := range evIDs {
+		own := idField(m.doc.Events[evID].Fields)
+		if own == "" {
+			named = false
+		} else if !slices.Contains(rm.RowKeyField, own) {
+			shared = append(shared, fmt.Sprintf("%s (recorded under %q)", evID, own))
+		}
+	}
+	switch {
+	case len(shared) > 0 && rm.RowsSharedBecause == "":
+		say := m.rep.warnf
+		if m.doc.atLeast(6, 10) {
+			say = m.rep.errorf
+		}
+		say("read model %q names its rows by %s, which leaves out the id of the record behind %s: a second record "+
+			"carrying the same value writes over the first one's row. Add that id to rowKeyField, or, if one row is meant "+
+			"for both, or no two can carry the same value, say why in rowsSharedBecause", id, quotedList(rm.RowKeyField), strings.Join(shared, ", "))
+	case len(shared) == 0 && named && rm.RowsSharedBecause != "":
+		m.rep.errorf("read model %q says why its rows are shared, but rowKeyField holds the id of every event's own record, "+
+			"so none is: take rowsSharedBecause out", id)
+	}
+}
+
+func quotedList(names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = strconv.Quote(n)
+	}
+	return strings.Join(out, " and ")
+}
+
+// atLeast: the document says it was written for this schema version or a later
+// one. One that says nothing readable was not.
+func (d *Document) atLeast(major, minor int) bool {
+	var a, b int
+	if n, _ := fmt.Sscanf(d.EventModelingSchemaVersion, "%d.%d", &a, &b); n != 2 {
+		return false
+	}
+	return a > major || a == major && b >= minor
 }
 
 // checkJoinedRowKey: the joined key of several fields (schema 6.7.0) is made by

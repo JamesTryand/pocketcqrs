@@ -287,6 +287,14 @@ No event may carry a field of the key's name, each part must always be there
 and plain, and the read model may have no `count`, `sum` or `groupBy`, which
 find a row by one field.
 
+Rows named by something that leaves out the id of the event's own stream are
+shared: a second record carrying the same value writes over the first one's row.
+The read model says why that is right in `rowsSharedBecause` (6.10.0, from
+v0.55.0): an entry carried into the next year is one row on purpose, or only one
+record can ever carry that id. The import refuses a document of 6.10.0 or later
+that says nothing, and warns for an earlier one. It refuses a reason nothing
+needs, too.
+
 A field that names a row, alone or with others, is text (`string` or `uuid`); the
 import refuses any other. A number, a day or a yes/no can be written in more
 than one way, so one thing could get two rows.
@@ -408,7 +416,10 @@ records no events, so a forgotten event or a refusal fails it; a `then` with
 no `events` at all is refused. The events' data is an assertion as well
 (v0.38.0): each field a `then` event names must be what the generated code
 wrote, a field named `null` must be unset (left out, or null), and a field it
-does not name is not compared. Before, differing data passed with a note. A command scenario's
+does not name is not compared. To say which of the two, name the field in
+`unset` beside `data` (6.10.0, v0.55.0): `"unset": {"left": "cleared"}` when it
+is written as null, `"leftOut"` when it is not there at all, on a command an
+automation sends too. Before v0.38.0, differing data passed with a note. A command scenario's
 `when.actor` and `when.at` (schema 3.10.0) are passed to the decider as
 `command.actor` and `command.now`. Before the decider, the command's
 authorization runs as the gateway runs it (package `cmdauth`), over read
@@ -696,7 +707,9 @@ lower-camel convention (`Order` → `order`).
 This project reads documents of its vendored schema copy's version
 (`emschema/schema/eventmodeling.schema.json`), and an export declares it: from
 v0.39.0 the mark (`emschema.SchemaVersion`) is read from the copy's own default,
-so the two cannot differ. 6.9.0 changes no shape: a field an event leaves out stays as it was, and `null` clears it
+so the two cannot differ. 6.10.0 is additive: a read model says why its rows are shared
+(`rowsSharedBecause`, above), and a scenario's `then` says how a field is `unset`. The order of a document's slices
+means nothing, and from v0.55.0 changes nothing. 6.9.0 changes no shape: a field an event leaves out stays as it was, and `null` clears it
 (What a command leaves out, above). 6.8.0 is additive: an outcome's `set` may count a number
 the state keeps up or down (Outcomes, above). 6.5.0 is additive: `questions` (above), and a hotspot may
 be pinned to a field, scenario, refusal, expected event or question and say what

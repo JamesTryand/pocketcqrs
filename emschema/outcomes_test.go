@@ -156,8 +156,8 @@ func TestLeftOutRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	goRes := goVerify(t, doc, mapped, "")
-	if len(js) != 5 || len(goRes) != 5 {
-		t.Fatalf("want 5 scenarios on each target, got %d and %d", len(js), len(goRes))
+	if len(js) != 6 || len(goRes) != 6 {
+		t.Fatalf("want 6 scenarios on each target, got %d and %d", len(js), len(goRes))
 	}
 	for _, r := range js {
 		if !r.Passed || r.Hand {

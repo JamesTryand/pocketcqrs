@@ -378,6 +378,9 @@ type ReadModel struct {
 	// place of the event's stream. Every such event must carry it. Several
 	// fields (schema 6.7.0) name the row together.
 	RowKeyField scaffold.RowKey `json:"rowKeyField,omitempty"`
+	// RowsSharedBecause (schema 6.10.0): why RowKeyField leaves out the id of
+	// the stream an event is on, so that two streams may write one row.
+	RowsSharedBecause string `json:"rowsSharedBecause,omitempty"`
 	// RowsPerListItem (schema 3.16.0): a row per group of a stream's list
 	// items. Not with RowKeyField.
 	RowsPerListItem *RowsPerListItem `json:"rowsPerListItem,omitempty"`
@@ -697,7 +700,16 @@ type EventRef struct {
 	// was recorded on, "" for the command's own.
 	Stream string          `json:"stream,omitempty"`
 	Data   json.RawMessage `json:"data,omitempty"`
+	// Unset (schema 6.10.0), in a then only, says how a field has no value:
+	// UnsetCleared or UnsetLeftOut. A null in Data means either.
+	Unset map[string]string `json:"unset,omitempty"`
 }
+
+// How a scenario says a field has no value (schema 6.10.0).
+const (
+	UnsetCleared = "cleared" // named as null
+	UnsetLeftOut = "leftOut" // not mentioned
+)
 
 // CommandRef names a command and optionally carries example data.
 type CommandRef struct {
@@ -748,8 +760,9 @@ type CommandsThen struct {
 
 // SentCommand is one command an automation sends.
 type SentCommand struct {
-	CommandID string          `json:"commandId"`
-	Data      json.RawMessage `json:"data,omitempty"`
+	CommandID string            `json:"commandId"`
+	Data      json.RawMessage   `json:"data,omitempty"`
+	Unset     map[string]string `json:"unset,omitempty"` // as an EventRef's
 }
 
 // ErrorThen is an error scenario's `then`.

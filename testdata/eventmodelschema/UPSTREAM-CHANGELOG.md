@@ -3,6 +3,18 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## 6.10.0 — a shared row says why, and a scenario says cleared or left out
+
+Additive: every 6.9.x document is a 6.10.0 document.
+
+- **A read model whose rows leave out an event's own id says why,** in `rowsSharedBecause`. Two records carrying the same value write one row,
+  which is right for an entry carried into the next year and a fault otherwise. A generator refuses one that says nothing, in a document of
+  6.10.0 or later; an earlier document gets a warning.
+- **A scenario's `then` may say how a field is unset:** `"unset": {"left": "cleared"}` when the event names it as null, `"leftOut"` when it does not
+  mention it. On an automation's commands too. A null in `data` still means either.
+- Said, not changed: the order of a document's slices means nothing.
+- Examples, in `schema/examples/`: `left-out.json`, `repeated-outcomes.json`, `chained-automations.json`.
+
 ## 6.9.0 — what an event leaves out stays as it was
 
 Every 6.8.x document is a 6.9.0 document. No shape changes: this says what was never said, so two generators can no longer differ.
