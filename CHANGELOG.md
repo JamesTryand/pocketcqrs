@@ -3,7 +3,7 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
-## Unreleased
+## v0.52.0 — a view's rows keep their names, and a new link says what it leaves out
 
 ### Added
 
@@ -16,7 +16,7 @@ All notable changes to PocketCQRS. Format loosely follows
 ### Changed
 
 - **A field that names a row (`rowKeyField`) must be text**, `string` or `uuid`, alone or with others: the import refuses a number,
-  a day or a yes/no, which can be written in more than one way, so one thing could get two rows. dotnetcqrs already does.
+  a day or a yes/no, which can be written in more than one way, so one thing could get two rows (schema 6.7.1). dotnetcqrs already does.
 - **A view that has rows can't change its key.** The server refuses the new document when it starts or reloads, says which key the
   rows have, and touches nothing: give the view a new name, and it is filled from the events. Before, the old unique index
   stayed beside the new one and refused rows later. A view with no rows takes the new key.

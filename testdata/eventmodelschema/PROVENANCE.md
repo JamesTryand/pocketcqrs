@@ -33,7 +33,8 @@ The schema is also embedded in the importer (`emschema/schema/eventmodeling.sche
 - **Since then** (2026-12-27): 6.6.0's working copy (eventmodelschema `28071f4`, a stream continued by another, copied
   before its release): both schema copies, the changelog and `examples/brought-forward.json`.
 - **Since then** (2026-12-28): 6.7.0 (eventmodelschema `7210756`, a row named by several fields, copied before its release): both schema
-  copies, the changelog and `examples/several-key-fields.json`.
+  copies, the changelog and `examples/several-key-fields.json`. On 2026-12-30, 6.7.1 (`5c2bed8`, a row is named by
+  text: words only): both schema copies and the changelog.
 - **Before that**: `e53fa6a`, *"Schema 4.2.0: public events and commands; the
   coordinating document (architecture 0.1.0)"*, tag `v4.2.0` (tagged
   2026-11-18; on GitHub once the user pushes it). Copied 2026-11-17: the schema

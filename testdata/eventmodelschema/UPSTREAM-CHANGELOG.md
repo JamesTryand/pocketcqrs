@@ -3,6 +3,13 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## 6.7.1 — a row is named by text
+
+Words only: no document that validates stops validating.
+
+- **`readModel.rowKeyField` names text** (`string` or `uuid`), alone or with others. The words let a number be "written plainly", which two
+  languages can do differently, so one thing could get two rows. JSON Schema can't resolve the field's type: a generator refuses any other.
+
 ## 6.7.0 — a row named by several fields
 
 Additive: every 6.6.x document is a 6.7.0 document.
