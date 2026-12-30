@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -50,6 +51,49 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys (created)
 // Store persists idempotency records for the command gateway.
 type Store struct {
 	db *sql.DB
+
+	mu   sync.Mutex
+	held map[string]*heldKey
+}
+
+// heldKey is a key some request is being answered under: free holds one
+// token while nobody has it, and waiting counts who has it or wants it.
+type heldKey struct {
+	free    chan struct{}
+	waiting int
+}
+
+// Hold waits until no other request of this process is being answered under
+// key, and keeps it until release is called: from Lookup to Save, so a second
+// request under the key finds what the first left. The store is one writer's,
+// so one process is all there is. It gives up when ctx is done.
+func (s *Store) Hold(ctx context.Context, key string) (release func(), err error) {
+	s.mu.Lock()
+	k := s.held[key]
+	if k == nil {
+		k = &heldKey{free: make(chan struct{}, 1)}
+		k.free <- struct{}{}
+		if s.held == nil {
+			s.held = map[string]*heldKey{}
+		}
+		s.held[key] = k
+	}
+	k.waiting++
+	s.mu.Unlock()
+	done := func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if k.waiting--; k.waiting == 0 {
+			delete(s.held, key)
+		}
+	}
+	select {
+	case <-k.free:
+		return func() { k.free <- struct{}{}; done() }, nil
+	case <-ctx.Done():
+		done()
+		return nil, ctx.Err()
+	}
 }
 
 // Open opens (creating if necessary) the idempotency store at path.

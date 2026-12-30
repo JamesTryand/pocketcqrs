@@ -382,3 +382,19 @@ func TestSavedBeforeFollowUpsGo(t *testing.T) {
 		}
 	}
 }
+
+// A Backfill put on a rule that has a start already is refused, not passed
+// over: the start never moves, so nothing before it would ever be called.
+func TestBackfillOnARuleWithAStartIsRefused(t *testing.T) {
+	log := logWith(t, "order.Confirmed", 2)
+	b := &outboxStore{newTestOutbox(t)}
+	callerOn(t, log, b, false) // records the start at 2
+	rule := twoFollowUps("example.invalid")
+	rule.EventType, rule.Backfill = "order.Confirmed", true
+	_, err := New(Config{Name: "t", Rules: []Rule{rule}, Outbound: newTestOutbound(t, "example.invalid"),
+		Gateway: NewGatewayClient("http://unused.invalid", "tok", time.Second), DeadLetters: newTestDeadLetters(t),
+		Outbox: b.s, Engine: consumers.NewEngine(log, nil)})
+	if err == nil || !strings.Contains(err.Error(), "already starts after position 2") {
+		t.Fatalf("got %v", err)
+	}
+}

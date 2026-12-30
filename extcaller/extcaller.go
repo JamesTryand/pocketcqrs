@@ -183,7 +183,8 @@ type Rule struct {
 	// Backfill has a rule first seen by a consumer that has never run start
 	// at the log's beginning, so it calls out for every past event it
 	// matches. New refuses it on a consumer that has already run (the engine
-	// never goes back below a checkpoint): give such a rule its own Name.
+	// never goes back below a checkpoint), and on a rule that has a start
+	// already (it never moves): give such a rule its own Name.
 	// Without it, a rule starts after the events already in the log (see
 	// the package comment, "Where a rule starts").
 	Backfill bool
@@ -330,6 +331,10 @@ func (c *Consumer) recordStarts(ctx context.Context) error {
 	var from *int64
 	for evType, r := range c.rules {
 		if pos, ok := known[evType]; ok {
+			if r.Backfill && pos > 0 { // a start never moves, so what came before it would never be called
+				return fmt.Errorf("extcaller %s: the rule for %q says Backfill, but it already starts after position %d, and a start never moves: "+
+					"give the rule a consumer (Config.Name) of its own", c.cfg.Name, evType, pos)
+			}
 			c.starts[evType] = pos
 			continue
 		}

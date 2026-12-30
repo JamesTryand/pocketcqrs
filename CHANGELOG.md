@@ -3,6 +3,18 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## Unreleased
+
+### Fixed
+
+- **Two requests under one `Idempotency-Key` at the same moment are answered one after the other.** Before, the key was held against
+  another request only once the first was answered, so two different ones could both be applied, and the same one sent twice
+  could be answered `200` and `409`. Now the second waits, and gets the first answer, a `422`, or its own decision if the first
+  was refused. dotnetcqrs already does this. After a `504` the key is let go before the first request is known to be applied:
+  the same request still ends as one, another one does not.
+- **An outside call's rule that says `Backfill` and already has a start is refused** when the program starts, saying where it
+  starts. Before, the word was ignored and the past was never called. dotnetcqrs refuses it since v0.62.0.
+
 ## v0.51.0 — a request its command's document does not describe is refused
 
 ### Added

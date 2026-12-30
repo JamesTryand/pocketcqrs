@@ -333,6 +333,14 @@ func RegisterRoutes(e *core.ServeEvent, registry *decider.Registry, cfg Config) 
 				meta = map[string]any{}
 			}
 			meta[events.IdempotencyIDField] = logID
+			// one request at a time under a key: another waits here, then
+			// finds the first one's answer, or that it applied nothing
+			release, err := cfg.Idempotency.Hold(re.Request.Context(), idemKey)
+			if err != nil {
+				return unavailable(re, "the request ended while another under its Idempotency-Key was being answered",
+					map[string]any{"hint": "nothing was applied; safe to retry shortly"})
+			}
+			defer release()
 			result, err := cfg.Idempotency.Lookup(re.Request.Context(), idemKey, idemHash)
 			switch {
 			case errors.Is(err, idempotency.ErrKeyReused):

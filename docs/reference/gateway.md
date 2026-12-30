@@ -79,7 +79,8 @@ verbatim — the same events — instead of re-deciding the command. Nothing els
 is replayed: a `409` applied nothing, so the retry is decided again, and a
 `400`, `401`, `403`, `404`, `410` or `503` is never recorded. The same key with a
 *different* request is a `422` rather than being silently replayed or silently
-applied twice.
+applied twice. Two requests under one key at the same moment are answered one
+after the other, so the second meets the same rules.
 
 **The log answers when the saved answer was lost.** Every event a keyed request
 appends carries, in its `metadata`, `idempotencyId`: a hash of the key and the
