@@ -83,15 +83,28 @@ func TestSeveralKeyFieldsRefusals(t *testing.T) {
 		return doc["events"].(map[string]any)[event].(map[string]any)["fields"].([]any)[i].(map[string]any)
 	}
 	rowID := func(rm map[string]any) map[string]any { return rm["fields"].([]any)[0].(map[string]any) }
+	retype := func(doc map[string]any, name, to string) {
+		for _, ev := range doc["events"].(map[string]any) {
+			for _, f := range ev.(map[string]any)["fields"].([]any) {
+				if f := f.(map[string]any); f["name"] == name {
+					f["type"] = to
+				}
+			}
+		}
+	}
 	add := func(of map[string]any, f map[string]any) { of["fields"] = append(of["fields"].([]any), f) }
 	for name, c := range map[string]struct {
 		want   string
 		change func(doc, rm map[string]any)
 	}{
-		"a part an event lacks":     {"is not a field of event", func(_, rm map[string]any) { rm["rowKeyField"] = []string{"memberId", "note"} }},
-		"a part that may be absent": {"always there", func(doc, _ map[string]any) { field(doc, "book-taken-off", 1)["optional"] = true }},
-		"no field to hold the key":  {"idAttribute", func(_, rm map[string]any) { delete(rowID(rm), "idAttribute") }},
-		"a number to hold the key":  {"single string", func(_, rm map[string]any) { rowID(rm)["type"] = "integer" }},
+		"a part an event lacks":      {"is not a field of event", func(_, rm map[string]any) { rm["rowKeyField"] = []string{"memberId", "note"} }},
+		"a part that is a number":    {"must be text", func(doc, _ map[string]any) { retype(doc, "bookId", "integer") }},
+		"a part that is a day":       {"must be text", func(doc, _ map[string]any) { retype(doc, "bookId", "date") }},
+		"one field that is a number": {"must be text", func(doc, rm map[string]any) { rm["rowKeyField"] = "bookId"; retype(doc, "bookId", "integer") }},
+		"one field that is a yes/no": {"must be text", func(doc, rm map[string]any) { rm["rowKeyField"] = "bookId"; retype(doc, "bookId", "boolean") }},
+		"a part that may be absent":  {"always there", func(doc, _ map[string]any) { field(doc, "book-taken-off", 1)["optional"] = true }},
+		"no field to hold the key":   {"idAttribute", func(_, rm map[string]any) { delete(rowID(rm), "idAttribute") }},
+		"a number to hold the key":   {"single string", func(_, rm map[string]any) { rowID(rm)["type"] = "integer" }},
 		"a part that holds the key": {"can't be both", func(_, rm map[string]any) {
 			delete(rowID(rm), "idAttribute")
 			rm["fields"].([]any)[2].(map[string]any)["idAttribute"] = true

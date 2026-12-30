@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/jamestryand/pocketcqrs/consumers"
+	"github.com/jamestryand/pocketcqrs/edges"
 	"github.com/jamestryand/pocketcqrs/events"
 	"github.com/jamestryand/pocketcqrs/kms"
 	"github.com/jamestryand/pocketcqrs/match"
@@ -61,12 +62,39 @@ func (f Field) Table(collection string) string {
 }
 
 // Spec is one read model's match filters and the events that feed it. Rows
-// are keyed by the event's aggregate id, as the generated projection keys
-// its rows.
+// are keyed by the event's aggregate id, or by the event's RowKey fields
+// joined, as the generated projection keys its rows.
 type Spec struct {
 	Collection string
 	Events     []string
-	Fields     []Field
+	// RowKey is the view's rowKeyField: the field, or fields, of each event
+	// that name its row. Not with personal data.
+	RowKey []string
+	Fields []Field
+}
+
+// rowKey is the row ev updates: its stream, or its RowKey fields joined as the
+// generated projection joins them.
+func (s Spec) rowKey(ev events.Event) (string, error) {
+	if len(s.RowKey) == 0 {
+		return ev.AggregateID, nil
+	}
+	var data map[string]any
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		return "", fmt.Errorf("searchindex: event %s data: %w", ev.Type, err)
+	}
+	parts := make([]string, len(s.RowKey))
+	for i, name := range s.RowKey {
+		part, err := edges.TargetID(data[name])
+		if err != nil {
+			return "", fmt.Errorf("searchindex %s: event %s carries no %s to key its row", s.Collection, ev.Type, name)
+		}
+		parts[i] = part
+	}
+	if len(parts) == 1 {
+		return parts[0], nil
+	}
+	return edges.JoinTarget(parts), nil
 }
 
 func (s Spec) split() (plain, hashed []Field) {
@@ -156,7 +184,14 @@ type plainIndex struct {
 	deps   *pii.Deps
 }
 
-func (p *plainIndex) Name() string                           { return p.spec.Collection + ":search" }
+// Name is the index's checkpoint. It says what the rows are named by, so a view
+// whose rows are named otherwise than before has its index filled again.
+func (p *plainIndex) Name() string {
+	if len(p.spec.RowKey) > 0 {
+		return p.spec.Collection + ":search:" + strings.Join(p.spec.RowKey, "+")
+	}
+	return p.spec.Collection + ":search"
+}
 func (p *plainIndex) IsReadModel() bool                      { return true }
 func (p *plainIndex) Checkpoints() consumers.CheckpointStore { return p.store }
 
@@ -169,6 +204,10 @@ func (p *plainIndex) Apply(ctx context.Context, ev events.Event) error {
 		return nil
 	}
 	data, err := decodeData(ev)
+	if err != nil {
+		return err
+	}
+	key, err := p.spec.rowKey(ev)
 	if err != nil {
 		return err
 	}
@@ -188,7 +227,7 @@ func (p *plainIndex) Apply(ctx context.Context, ev events.Event) error {
 				rows = []row{{term: norm, subject: subject}}
 			}
 		}
-		if err := p.store.replace(ctx, f.Table(p.spec.Collection), ev.AggregateID, 0, rows); err != nil {
+		if err := p.store.replace(ctx, f.Table(p.spec.Collection), key, 0, rows); err != nil {
 			return err
 		}
 	}
@@ -334,6 +373,9 @@ type Index struct {
 func Register(ctx context.Context, engine *consumers.Engine, store *Store, spec Spec, deps *pii.Deps, keyName string) (*Index, error) {
 	plain, hashed := spec.split()
 	for _, f := range spec.Fields {
+		if f.PII && len(spec.RowKey) > 0 {
+			return nil, fmt.Errorf("searchindex %s: %s is personal data, whose index is kept by stream: not with RowKey", spec.Collection, f.Field)
+		}
 		if f.PII && deps == nil {
 			return nil, fmt.Errorf("searchindex %s: %s is personal data but no pii.Deps", spec.Collection, f.Field)
 		}
@@ -345,7 +387,20 @@ func Register(ctx context.Context, engine *consumers.Engine, store *Store, spec 
 	}
 	idx := &Index{Spec: spec, store: store, deps: deps, keyName: keyName}
 	if len(plain) > 0 {
-		engine.Register(&plainIndex{spec: spec, fields: plain, store: store, deps: deps})
+		index := &plainIndex{spec: spec, fields: plain, store: store, deps: deps}
+		if len(spec.RowKey) > 0 {
+			// never filled under these names: what is there is named otherwise
+			pos, err := store.Checkpoint(ctx, index.Name())
+			if err != nil {
+				return nil, err
+			}
+			if pos == 0 {
+				if err := store.truncate(ctx, tables(spec.Collection, plain)); err != nil {
+					return nil, err
+				}
+			}
+		}
+		engine.Register(index)
 	}
 	if len(hashed) == 0 {
 		return idx, nil

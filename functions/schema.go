@@ -3,6 +3,7 @@ package functions
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -250,10 +251,14 @@ func reconcileBase(app core.App, logger func(string, ...any), s *SchemaSpec, def
 		return createCollection(app, s, defaultRule)
 	}
 
+	changed, err := s.followKey(app, col)
+	if err != nil {
+		return err
+	}
+
 	// The read rule follows the declaration on every reconcile, not only at
 	// creation: an access rule added to the model must reach a collection
 	// that already exists, or it stays as open as it was first made.
-	changed := false
 	want := s.readRule(defaultRule)
 	if !sameRule(col.ListRule, want) || !sameRule(col.ViewRule, want) {
 		shown := RuleSuperuser
@@ -287,6 +292,32 @@ func reconcileBase(app core.App, logger func(string, ...any), s *SchemaSpec, def
 		return nil
 	}
 	return app.Save(col)
+}
+
+// followKey drops from col the index of a key it was declared with before, so
+// the declared one's can take its place: rows are found by the key, and the old
+// index would refuse the new rows. Only while there are no rows: those there
+// stand under the old key, and the events that made them are past, so with
+// rows the change is refused before anything is touched.
+func (s *SchemaSpec) followKey(app core.App, col *core.Collection) (changed bool, err error) {
+	for _, f := range col.Fields.FieldNames() {
+		old := (&SchemaSpec{Collection: s.Collection, Key: f}).uniqueIndexSQL()
+		i := slices.Index(col.Indexes, old)
+		if f == s.Key || i < 0 {
+			continue
+		}
+		rows, err := app.CountRecords(col)
+		if err != nil {
+			return false, fmt.Errorf("schema %s: counting its rows: %w", s.Collection, err)
+		}
+		if rows > 0 {
+			return false, fmt.Errorf("schema %s: its rows are keyed by %q and it now says %q: a view that has rows can't change its key. "+
+				"Give it a new name, and it is filled from the events", s.Collection, f, s.Key)
+		}
+		col.Indexes = slices.Delete(col.Indexes, i, i+1)
+		changed = true
+	}
+	return changed, nil
 }
 
 // reconcileRelations is pass 2: missing relation fields are added (the

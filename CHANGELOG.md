@@ -5,8 +5,18 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ## Unreleased
 
+### Changed
+
+- **A field that names a row (`rowKeyField`) must be text**, `string` or `uuid`, alone or with others: the import refuses a number,
+  a day or a yes/no, which can be written in more than one way, so one thing could get two rows. dotnetcqrs already does.
+- **A view that has rows can't change its key.** The server refuses the new document when it starts or reloads, says which key the
+  rows have, and touches nothing: give the view a new name, and it is filled from the events. Before, the old unique index
+  stayed beside the new one and refused rows later. A view with no rows takes the new key.
+
 ### Fixed
 
+- **A `match` filter finds the rows of a view named by `rowKeyField`.** Its index was kept by stream, so a search missed them.
+  `searchindex.Spec` has `RowKey`, which the generator writes; an index filled before is filled again by itself.
 - **Two requests under one `Idempotency-Key` at the same moment are answered one after the other.** Before, the key was held against
   another request only once the first was answered, so two different ones could both be applied, and the same one sent twice
   could be answered `200` and `409`. Now the second waits, and gets the first answer, a `422`, or its own decision if the first

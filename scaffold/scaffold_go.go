@@ -1231,7 +1231,11 @@ func queryGo(pkg string, rm ReadModel, on []string) string {
 		b.WriteString("// searchindex). Register it before the read route, after the store's startup\n// purge:\n//\n")
 		fmt.Fprintf(&b, "//\tidx, err := searchindex.Register(ctx, engine, searchStore, %s, &piiDeps, indexKey)\n", search)
 		fmt.Fprintf(&b, "var %s = searchindex.Spec{\n", search)
-		fmt.Fprintf(&b, "\tCollection: %q,\n\tEvents: []string{%s},\n\tFields: []searchindex.Field{\n", rm.Collection, quotedList(on))
+		fmt.Fprintf(&b, "\tCollection: %q,\n\tEvents: []string{%s},\n", rm.Collection, quotedList(on))
+		if len(rm.RowKeyField) > 0 {
+			fmt.Fprintf(&b, "\tRowKey: []string{%s},\n", quotedList(rm.RowKeyField))
+		}
+		b.WriteString("\tFields: []searchindex.Field{\n")
 		for _, filt := range matches {
 			fmt.Fprintf(&b, "\t\t{Param: %q, Field: %q, Mode: %q", filt.Param, filt.Field, filt.Mode)
 			if filt.Normalize != "" {

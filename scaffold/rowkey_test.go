@@ -45,6 +45,33 @@ func TestGoRowKeyFieldCompiles(t *testing.T) {
 	runGeneratedGo(t, grantRoundDomain(), "package grantRound\n")
 }
 
+// A search of such a view is told what names its rows, or it would look for
+// them by stream.
+func TestGoSearchSpecCarriesTheRowKey(t *testing.T) {
+	d := grantRoundDomain()
+	for i := range d.Commands {
+		for j := range d.Commands[i].Events {
+			d.Commands[i].Events[j].Fields = append(d.Commands[i].Events[j].Fields, Field{Name: "note", Type: "text"})
+		}
+	}
+	d.ReadModels[0].Fields = append(d.ReadModels[0].Fields, Field{Name: "note", Type: "text"})
+	d.ReadModels[0].Filters = []ReadModelFilter{{Param: "q", Field: "note", Kind: FilterMatch, Mode: "contains"}}
+	files, err := d.GenerateGo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.Contains(f.Source, "searchindex.Spec{") {
+			if !strings.Contains(f.Source, `RowKey:     []string{"awardId"},`) {
+				t.Fatalf("no RowKey:\n%s", f.Source)
+			}
+			runGeneratedGo(t, d, "package grantRound\n")
+			return
+		}
+	}
+	t.Fatal("no search was generated")
+}
+
 // The same with a row named by two fields (schema 6.7.0).
 func TestGoRowKeyOfSeveralFieldsCompiles(t *testing.T) {
 	d := grantRoundDomain()

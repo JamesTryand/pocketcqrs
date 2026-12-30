@@ -1104,6 +1104,10 @@ func (m *mapper) mapRowKeyField(id string, rm ReadModel) scaffold.RowKey {
 				m.rep.errorf("read model %q: rowKeyField %q is not a field of event %q", id, name, evID)
 			} else if len(rm.RowKeyField) > 1 && (f.Optional || f.PII || cardinality(f) != "single") {
 				m.rep.errorf("read model %q: rowKeyField %q must be one plain value on event %q, always there: it names the row", id, name, evID)
+			} else if FoldType(f) != "text" {
+				// a number, a day or a yes/no is written in more than one way,
+				// so two languages could give one thing two rows
+				m.rep.errorf("read model %q: rowKeyField %q is %s on event %q: it names the row, so it must be text", id, name, f.Type, evID)
 			}
 		}
 	}
