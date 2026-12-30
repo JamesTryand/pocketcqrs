@@ -3,6 +3,8 @@ package scaffold
 import (
 	"fmt"
 	"go/format"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -104,4 +106,46 @@ func GenerateGoEdges(pkg, architecture, system string, ins []edges.In, outs []ed
 		return "", fmt.Errorf("generated edges do not format: %w", err)
 	}
 	return string(src), nil
+}
+
+var edgeOutLine = regexp.MustCompile(`(?m)^\t\{EventType: "[^"]*", System: "[^"]*", Event: "([^"]*)", Version: (\d+), Fields: \[\]string\{([^}]*)\}\},`)
+
+// NewlyPublished says what outs publishes that was, the edge tables' file as
+// it stands before outs is written over it, did not. A publisher goes on from
+// where it got to, so what a program recorded or sent before is not sent again
+// for a link made later: whoever makes the link is told, to choose what to do
+// about it. Nothing for a first file: its publisher starts at the beginning.
+func NewlyPublished(was string, outs []edges.Out) []string {
+	if was == "" {
+		return nil
+	}
+	type before struct {
+		version string
+		fields  string
+	}
+	had := map[string]before{}
+	for _, m := range edgeOutLine.FindAllStringSubmatch(was, -1) {
+		had[m[1]] = before{m[2], m[3]}
+	}
+	var says []string
+	for _, o := range outs {
+		b, there := had[o.Event]
+		if !there {
+			says = append(says, fmt.Sprintf("%q is published from now on: a program that has already run does not send the ones it recorded before", o.Event))
+			continue
+		}
+		if v := fmt.Sprint(o.Version); v != b.version {
+			says = append(says, fmt.Sprintf("%q is sent as version %s from now on: the ones already sent went as version %s", o.Event, v, b.version))
+		}
+		var more []string
+		for _, f := range o.Fields {
+			if !slices.Contains(strings.Split(b.fields, ", "), fmt.Sprintf("%q", f)) {
+				more = append(more, f)
+			}
+		}
+		if len(more) > 0 {
+			says = append(says, fmt.Sprintf("%q carries %s from now on: the ones already sent went without", o.Event, strings.Join(more, ", ")))
+		}
+	}
+	return says
 }

@@ -1,13 +1,16 @@
 package emschema
 
 import (
+	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/jamestryand/pocketcqrs/cmdauth"
 	"github.com/jamestryand/pocketcqrs/scaffold"
 )
 
-// Two mistakes a document can hold while every scenario in it passes. Each is
+// Mistakes a document can hold while every scenario in it passes. Each is
 // visible in the document alone, and each is only a warning: the same shape is
 // sometimes meant, and a scenario showing the case settles it.
 
@@ -135,4 +138,60 @@ func rollupEvents(fields []Field) map[string]bool {
 	}
 	add(fields)
 	return out
+}
+
+// warnRefusedBeforeItsWords: a scenario shows a refusal for a request the
+// gateway refuses before it is decided (CommandRequests), so a caller from
+// outside reads the gateway's words and not the scenario's. Only for what
+// comes from outside: what the program or another system sends is not checked.
+// Who may send the command is asked first, so that refusal is as it shows.
+func (m *mapper) warnRefusedBeforeItsWords() {
+	missing, scenarios := map[string][]string{}, map[string][]string{}
+	for _, s := range m.doc.Slices {
+		if s.Pattern != PatternStateChange || s.ScreenID == "" && s.IngressID == "" {
+			continue
+		}
+		whens := acceptedWhens(m.doc, s.CommandID)
+		for _, sc := range s.Scenarios {
+			when, err := sc.CommandRef()
+			if sc.Kind != KindError || err != nil || when.CommandID != s.CommandID || len(when.Data) == 0 {
+				continue
+			}
+			if then, err := sc.ErrorThen(); err != nil || m.refusesTheSender(s.CommandID, then.Error.Message) {
+				continue
+			}
+			var says map[string]json.RawMessage
+			if json.Unmarshal(when.Data, &says) != nil {
+				continue
+			}
+			refused := false
+			for _, f := range m.doc.Commands[s.CommandID].Fields {
+				if v, there := says[f.Name]; there && string(v) != "null" || mayBeLeftOut(f, whens) {
+					continue
+				}
+				refused = true
+				if name := strconv.Quote(f.Name); !slices.Contains(missing[s.CommandID], name) {
+					missing[s.CommandID] = append(missing[s.CommandID], name)
+				}
+			}
+			if refused {
+				scenarios[s.CommandID] = append(scenarios[s.CommandID], sc.ID)
+			}
+		}
+	}
+	for _, id := range sortedKeys(scenarios) {
+		m.rep.warnf("command %q sent from outside without %s is refused before it is decided (400, \"the command is missing ...\"), so a "+
+			"caller does not read the words shown in %s. If those words are for a request without it, mark the field optional; if not, "+
+			"give the scenario the field", id, strings.Join(missing[id], ", "), strings.Join(scenarios[id], ", "))
+	}
+}
+
+// refusesTheSender: message is what the gateway says to a caller who may not
+// send the command, as verify expects it.
+func (m *mapper) refusesTheSender(commandID, message string) bool {
+	cmd := m.doc.Commands[commandID]
+	if cmd.Scope != nil && cmd.Scope.Message != "" && message == cmd.Scope.Message {
+		return true
+	}
+	return message == cmdauth.NotAuthorized(TypeName(cmd.Name, commandID), LowerFirst(scaffold.SanitizeName(cmd.Aggregate)))
 }

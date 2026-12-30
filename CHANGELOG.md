@@ -5,6 +5,14 @@ All notable changes to PocketCQRS. Format loosely follows
 
 ## Unreleased
 
+### Added
+
+- **The import says what a link made later leaves out.** A publisher goes on from where it got to, so an event published for the first
+  time, or with a field more, was not sent for what a program had recorded before, and nothing said so. `schema import` now compares
+  the edge tables with the file it writes over, and warns of each. Sending the earlier ones is still yours to choose.
+- **The import and `schema verify` warn of a refusal nobody outside reads:** a scenario shows the command's own words for a request that
+  lacks a needed field, which the gateway refuses first (v0.51.0).
+
 ### Changed
 
 - **A field that names a row (`rowKeyField`) must be text**, `string` or `uuid`, alone or with others: the import refuses a number,

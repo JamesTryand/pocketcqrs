@@ -60,6 +60,7 @@ func Map(doc *Document, opts Options) (*Mapped, error) {
 	m.mapForEachRows()
 	m.warnRowsUnderAnothersID()
 	m.warnAutomationOnlyStarts()
+	m.warnRefusedBeforeItsWords()
 	if err := rep.Err(); err != nil {
 		return &Mapped{Report: rep}, err
 	}
