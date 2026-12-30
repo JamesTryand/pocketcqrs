@@ -58,6 +58,9 @@ func TestPIIDomainGeneratesAProtectorAndEnvelopeColumns(t *testing.T) {
 		}
 	}
 	proj := src["customers.go"]
+	if !strings.Contains(proj, `rec.Set(name, "") // cleared`) {
+		t.Error("a personal field an event names as null must be cleared in the list")
+	}
 	if !strings.Contains(proj, "rec.Set(name, string(env))") || !strings.Contains(proj, `[]string{"email"}`) {
 		t.Errorf("the email column must store the envelope text:\n%s", proj)
 	}

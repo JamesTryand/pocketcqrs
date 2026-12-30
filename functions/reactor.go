@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -341,7 +342,19 @@ func (r *GojaRuntime) runReactor(spec *ReactorSpec, ev events.Event, rows []any)
 	if goja.IsUndefined(v) || goja.IsNull(v) {
 		return nil, nil
 	}
-	return v.Export(), nil
+	// a payload field set to undefined is left out of the command, never sent as null
+	result = v.Export()
+	switch out := result.(type) {
+	case []any:
+		for i, item := range out {
+			if m, ok := item.(map[string]any); ok {
+				leaveOutUndefined(vm, v.ToObject(vm).Get(strconv.Itoa(i)), "payload", m["payload"])
+			}
+		}
+	case map[string]any:
+		leaveOutUndefined(vm, v, "payload", out["payload"])
+	}
+	return result, nil
 }
 
 // normalizeDispatches turns what reactTo() returned into reactions, counting

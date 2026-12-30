@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/dop251/goja"
@@ -204,7 +205,7 @@ func (r *GojaRuntime) runDecide(spec *DeciderSpec, cmd decider.Command, state an
 	if !ok {
 		return nil, decider.Fault(fmt.Errorf("decider %s: decide must return an array of events, got %T", spec.Aggregate, exported))
 	}
-	for _, item := range list {
+	for i, item := range list {
 		m, ok := item.(map[string]any)
 		if !ok {
 			return nil, decider.Fault(fmt.Errorf("decider %s: event must be {type, data}, got %T", spec.Aggregate, item))
@@ -213,6 +214,7 @@ func (r *GojaRuntime) runDecide(spec *DeciderSpec, cmd decider.Command, state an
 		if typ == "" {
 			return nil, decider.Fault(fmt.Errorf("decider %s: event is missing its type", spec.Aggregate))
 		}
+		leaveOutUndefined(vm, v.ToObject(vm).Get(strconv.Itoa(i)), "data", m["data"])
 		data, err := json.Marshal(m["data"])
 		if err != nil {
 			return nil, decider.Fault(err)
@@ -224,6 +226,24 @@ func (r *GojaRuntime) runDecide(spec *DeciderSpec, cmd decider.Command, state an
 		result = append(result, ne)
 	}
 	return result, nil
+}
+
+// leaveOutUndefined drops from an exported object each field the function set
+// to undefined, as JSON.stringify does: the object in item's property prop.
+// Exported, undefined and null are both nil, and they differ: a
+// field left out stays as it was, one given as null is cleared
+// (eventmodelschema 6.9.0).
+func leaveOutUndefined(vm *goja.Runtime, item goja.Value, prop string, exported any) {
+	fields, ok := exported.(map[string]any)
+	if !ok {
+		return
+	}
+	value := item.ToObject(vm).Get(prop).ToObject(vm)
+	for k, v := range fields {
+		if v == nil && goja.IsUndefined(value.Get(k)) {
+			delete(fields, k)
+		}
+	}
 }
 
 func (r *GojaRuntime) runEvolve(spec *DeciderSpec, state any, ev events.Event) (result any, err error) {

@@ -537,7 +537,7 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 					fmt.Fprintf(&b, "\t\t\t\tif err := pii.ResolveIn(cmd, &payload.%s); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", ExportName(f.Name))
 				}
 			}
-			fmt.Fprintf(&b, "\t\t\t\treturn []events.NewEvent{{Type: %s, Payload: &payload}}, nil\n", e.Name)
+			fmt.Fprintf(&b, "\t\t\t\treturn []events.NewEvent{{Type: %s, Payload: &payload, Trim: func(data []byte) ([]byte, error) {\n\t\t\t\t\treturn unsetKeep(data, func(k string) (bool, bool) { return unsetSaid(cmd.Payload, k) })\n\t\t\t\t}}}, nil\n", e.Name)
 		} else if len(e.Fields) == 0 {
 			fmt.Fprintf(&b, "\t\t\t\treturn []events.NewEvent{{Type: %s, Data: json.RawMessage(\"{}\")}}, nil\n", e.Name)
 		} else {
@@ -549,7 +549,7 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 			b.WriteString("\t\t\t\tif err := json.Unmarshal(cmd.Payload, &payload); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
 			b.WriteString("\t\t\t\tdata, err := json.Marshal(payload)\n\t\t\t\tif err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
 			// a field the command did not give stays out (schema 6.4.0)
-			b.WriteString("\t\t\t\tgiven := unsetGiven(cmd.Payload)\n\t\t\t\tif data, err = unsetKeep(data, func(k string) bool { return given[k] }); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
+			b.WriteString("\t\t\t\tif data, err = unsetKeep(data, func(k string) (bool, bool) { return unsetSaid(cmd.Payload, k) }); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
 			fmt.Fprintf(&b, "\t\t\t\treturn []events.NewEvent{{Type: %s, Data: data}}, nil\n", e.Name)
 		}
 	}
@@ -591,10 +591,10 @@ func (d Domain) deciderGo(pkg string, fields []namedField) string {
 		b.WriteString("\t\t\t\t}\n")
 		b.WriteString("\t\t\t\tif err := json.Unmarshal(ev.Data, &data); err != nil {\n\t\t\t\t\treturn s, err\n\t\t\t\t}\n")
 		// a field the event leaves out keeps its folded value, as the JS
-		// fold (Object.assign) does
+		// fold (Object.assign) does; one it names as null is cleared (6.9.0)
 		b.WriteString("\t\t\t\tgiven := unsetGiven(ev.Data)\n")
 		for _, f := range ef {
-			fmt.Fprintf(&b, "\t\t\t\tif given[%q] {\n\t\t\t\t\ts.%s = data.%s\n\t\t\t\t}\n", f.Name, ExportName(f.Name), ExportName(f.Name))
+			fmt.Fprintf(&b, "\t\t\t\tif _, named := given[%q]; named {\n\t\t\t\t\ts.%s = data.%s\n\t\t\t\t}\n", f.Name, ExportName(f.Name), ExportName(f.Name))
 		}
 		fmt.Fprintf(&b, "\t\t\t\ts.Exists = %s\n", existsAfter)
 	}
@@ -1342,7 +1342,7 @@ func writeColumnMerge(b *strings.Builder, rm ReadModel, columns []string) {
 		b.WriteString("\t// personal data: the $pii envelope's JSON text, stored as is and never\n")
 		b.WriteString("\t// revealed here (a text column; the generated query route reveals it)\n")
 		fmt.Fprintf(b, "\tfor _, name := range []string{%s} {\n", quotedList(personal))
-		b.WriteString("\t\tif v, ok := data[name]; ok && v != nil {\n")
+		b.WriteString("\t\tif v, ok := data[name]; ok && v == nil {\n\t\t\trec.Set(name, \"\") // cleared\n\t\t} else if ok {\n")
 		b.WriteString("\t\t\tenv, err := json.Marshal(v)\n\t\t\tif err != nil {\n\t\t\t\treturn err\n\t\t\t}\n")
 		b.WriteString("\t\t\trec.Set(name, string(env))\n\t\t}\n\t}\n")
 	}
@@ -1749,9 +1749,11 @@ func lowerFirst(s string) string {
 }
 
 // goUnsetHelpers: a field nobody gave stays out of an event, on the Go target
-// as on the JS one (schema 6.4.0: unset stays unset). Given empty, it is kept.
+// as on the JS one (schema 6.4.0: unset stays unset). Given empty, it is kept;
+// given as null, it is written as null, which clears it (schema 6.9.0).
 const goUnsetHelpers = `
-// unsetGiven is the fields a payload gives a value: not left out, not null.
+// unsetGiven is the fields a payload names: true with a value, false as null.
+// A field it leaves out is not there.
 func unsetGiven(raw json.RawMessage) map[string]bool {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -1762,20 +1764,34 @@ func unsetGiven(raw json.RawMessage) map[string]bool {
 	return given
 }
 
-// unsetKeep drops from an event's data each field nobody gave.
-func unsetKeep(data []byte, given func(field string) bool) ([]byte, error) {
+// unsetSaid is what a payload says of one field: whether it gives it a value,
+// and whether it names it at all.
+func unsetSaid(raw json.RawMessage, field string) (given, named bool) {
+	given, named = unsetGiven(raw)[field]
+	return given, named
+}
+
+// unsetKeep drops from an event's data each field nobody named, which stays
+// as it was, and writes null for each named as null, which is cleared.
+func unsetKeep(data []byte, said func(field string) (given, named bool)) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, err
 	}
-	dropped := false
+	changed := false
 	for k := range fields {
-		if !given(k) {
+		given, named := said(k)
+		if given {
+			continue
+		}
+		changed = true
+		if named {
+			fields[k] = json.RawMessage("null")
+		} else {
 			delete(fields, k)
-			dropped = true
 		}
 	}
-	if !dropped {
+	if !changed {
 		return data, nil
 	}
 	return json.Marshal(fields)

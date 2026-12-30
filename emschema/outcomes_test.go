@@ -147,6 +147,30 @@ func TestCountingRuns(t *testing.T) {
 	}
 }
 
+// Upstream's example of 6.9.0 on both targets: what an event leaves out stays
+// as it was, and what it names as null is cleared.
+func TestLeftOutRuns(t *testing.T) {
+	doc, mapped := loadMapped(t, fixture(t, "examples/left-out.json"))
+	js, err := Verify(doc, mapped, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	goRes := goVerify(t, doc, mapped, "")
+	if len(js) != 5 || len(goRes) != 5 {
+		t.Fatalf("want 5 scenarios on each target, got %d and %d", len(js), len(goRes))
+	}
+	for _, r := range js {
+		if !r.Passed || r.Hand {
+			t.Errorf("js %s: %s", r.ScenarioID, r.Detail)
+		}
+	}
+	for id, r := range goRes {
+		if !r.Passed || r.Hand {
+			t.Errorf("go %s: %s", id, r.Detail)
+		}
+	}
+}
+
 // Each thing a count may not be, on the example: a count of the command, of a
 // number that is not whole, of a field nothing sets, of personal data, and an
 // amount that is not a whole one of at least 1.

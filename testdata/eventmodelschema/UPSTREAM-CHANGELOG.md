@@ -3,6 +3,16 @@
 Tracks `eventModelingSchemaVersion` releases of `schema/eventmodeling.schema.json`.
 See `docs/design-notes.md` for the full rationale behind each change.
 
+## 6.9.0 — what an event leaves out stays as it was
+
+Every 6.8.x document is a 6.9.0 document. No shape changes: this says what was never said, so two generators can no longer differ.
+
+- **A field an event leaves out stays as it was,** in the aggregate's state and in every read model. **A field it names as null is
+  cleared.** Clearing is always said, never assumed.
+- **A command field left out is left out of the event;** one the command names as null is null on the event. An outcome's copy of a
+  command field follows that field. A copy of a state field with no value leaves the event field out. A count always gives it.
+- Example: `schema/examples/left-out.json`.
+
 ## 6.8.0 — a number counted up or down
 
 Additive: every 6.7.x document is a 6.8.0 document.

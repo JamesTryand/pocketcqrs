@@ -3,6 +3,27 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.54.0 — what a command leaves out stays as it was
+
+### Fixed
+
+- **A field a command leaves out no longer clears what the aggregate keeps** (eventmodelschema 6.9.0). The JavaScript runtime recorded it as
+  `null`, which the next fold read as cleared: an item moved to another shelf forgot how many were left. A field a function sets to
+  `undefined` is now left out of the event, or of a reactor's command, as `JSON.stringify` does.
+- **A number beside personal data, on the Go target,** was recorded as 0 when nobody gave it. It is left out. `events.NewEvent` has a
+  `Trim` for it, applied to the encoded `Payload`.
+
+### Changed
+
+- **`null` clears a field, on both targets.** The Go target ignored it, and its refusals read it as cleared, so the two halves of one
+  aggregate disagreed. A caller that sends `null` meaning nothing in particular has to leave the field out.
+- An automation over rows passes on a `null` its trigger says, as any other automation does; it used to drop it. A list drops
+  personal data an event clears.
+- An outcome's copy of a state field that was cleared is left out of the event, as one never set is.
+- Events already recorded keep what they say. Generate a Go domain again to get this; JavaScript functions get it from the server.
+- **Before generating a Go domain with personal data again:** an event of its recorded before this says `null` for a personal field or a date
+  nobody gave, and that clears it now. Look for a field given once and left out of a later event.
+
 ## v0.53.0 — a rule may count
 
 ### Added

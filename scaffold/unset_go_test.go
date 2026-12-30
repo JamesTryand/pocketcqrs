@@ -58,6 +58,10 @@ func TestUnsetStaysUnset(t *testing.T) {
 			map[string]any{"checkoutId": "c1"}},
 		{"a field the command gives empty is kept", "Request", "{\"checkoutId\":\"c1\",\"holding\":\"\"}", State{},
 			map[string]any{"checkoutId": "c1", "holding": ""}},
+		{"a field the command gives as null is written as null", "Request", "{\"checkoutId\":\"c1\",\"holding\":null}", State{},
+			map[string]any{"checkoutId": "c1", "holding": nil}},
+		{"a copy of a command field given as null is written as null", "Pay", "{\"checkoutId\":\"c1\",\"memo\":null}", State{Exists: true},
+			map[string]any{"checkoutId": "c1", "note": nil, "kind": "single"}},
 		{"copies of a state field never set and a command field not given stay out", "Pay", "{\"checkoutId\":\"c1\"}",
 			fold(t, [2]string{"Requested", "{\"checkoutId\":\"c1\"}"}),
 			map[string]any{"checkoutId": "c1", "kind": "single"}},
@@ -67,6 +71,9 @@ func TestUnsetStaysUnset(t *testing.T) {
 		{"an event without a field leaves the folded value as it was", "Pay", "{\"checkoutId\":\"c1\"}",
 			fold(t, [2]string{"Requested", "{\"checkoutId\":\"c1\",\"holding\":\"h1\"}"}, [2]string{"Changed", "{\"checkoutId\":\"c1\"}"}),
 			map[string]any{"checkoutId": "c1", "holding": "h1", "kind": "single"}},
+		{"an event that names a field as null clears it, and a copy of it says nothing", "Pay", "{\"checkoutId\":\"c1\"}",
+			fold(t, [2]string{"Requested", "{\"checkoutId\":\"c1\",\"holding\":\"h1\"}"}, [2]string{"Changed", "{\"checkoutId\":\"c1\",\"holding\":null}"}),
+			map[string]any{"checkoutId": "c1", "kind": "single"}},
 	} {
 		evs, err := Press().Decide(decider.Command{Name: c.name, Payload: json.RawMessage(c.payload)}, c.s)
 		if err != nil {
@@ -93,4 +100,46 @@ func TestUnsetStaysUnset(t *testing.T) {
 // (the JS fold is Object.assign). Given empty, a value is kept.
 func TestGoUnsetStaysUnset(t *testing.T) {
 	runGeneratedGo(t, unsetDomain(), unsetBehaviour)
+}
+
+// An event with personal data is encoded by the registry, not by Decide: what
+// nobody gave is left out there too, and what the command clears is null.
+func TestGoUnsetStaysUnsetBesidePersonalData(t *testing.T) {
+	fields := []Field{{Name: "personId", Type: "text"}, {Name: "email", Type: "text", PII: true, PIISubject: "personId"}, {Name: "visits", Type: "number"}}
+	joined, moved := Event{Name: "Joined", Fields: fields}, Event{Name: "Moved", Fields: append([]Field{{Name: "town", Type: "text"}}, fields...)}
+	runGeneratedGo(t, Domain{Aggregate: "person", Commands: []Command{
+		{Name: "Join", Fields: fields, Events: []Event{joined}},
+		{Name: "Move", Fields: fields, Events: []Event{moved}, Outcomes: []Outcome{{Events: []string{"Moved"}, Set: map[string]map[string]any{"Moved": {"town": "Leeds"}}}}},
+	}}, `package person
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/jamestryand/pocketcqrs/decider"
+)
+
+func TestLeftOut(t *testing.T) {
+	for _, c := range []struct{ name, payload, want string }{
+		{"Join", "{\"personId\":\"p1\"}", "{\"personId\":\"p1\"}"},
+		{"Join", "{\"personId\":\"p1\",\"visits\":0}", "{\"personId\":\"p1\",\"visits\":0}"},
+		{"Move", "{\"personId\":\"p1\",\"visits\":null}", "{\"personId\":\"p1\",\"town\":\"Leeds\",\"visits\":null}"},
+	} {
+		evs, err := Person().Decide(decider.Command{Name: c.name, Payload: json.RawMessage(c.payload)}, State{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(evs[0].Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err = evs[0].Trim(data); err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != c.want {
+			t.Errorf("%s %s: recorded %s, want %s", c.name, c.payload, data, c.want)
+		}
+	}
+}
+`)
 }

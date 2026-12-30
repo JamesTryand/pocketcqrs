@@ -210,7 +210,7 @@ A `set` value is a literal, or (6.4.0) a copy: `{"state": "label"}` is the
 aggregate's `label` as folded before the command, `{"command": "carrier"}` the
 command's `carrier`, put under the event's own name for it. The import refuses a copy of a field the aggregate's events (or the
 command) do not carry, of another type than the event field, or of personal data
-at either end. A state field no event has set is left out of the event, on both targets
+at either end. A state field no event has set, or that was cleared, is left out of the event, on both targets
 (Go from v0.38.0; before, Go wrote its zero value). Without copies,
 a value the state holds needed a hand-written hook to reach an event.
 
@@ -219,6 +219,23 @@ event, and `"minus": 1` one fewer, by any whole amount written in the document. 
 as 0 there, so the event always carries the field; a condition still reads it as unset. Nothing stops at 0: a rule
 that may not go below it refuses first. The import refuses a count of a command's field, or between fields that are
 not `integer` or `long`. No other arithmetic.
+
+### What a command leaves out
+
+A field an event leaves out stays as it was, in the state and in every read model; one it names as `null` is cleared
+(schema 6.9.0, from v0.54.0). So the generated decider leaves out of the event what the command left out, and writes
+`null` only for a field the command itself names as `null`. A form that sends only what changed is safe, and one that
+clears a field sends `null`. In a function of your own, a field set to `undefined` is left out of the event (or of a
+reactor's command) and one set to `null` is written as `null`.
+
+A PocketBase number, bool or text column cannot be empty: cleared or never set, it holds 0, false or "". The aggregate's
+state does tell them apart.
+
+**Upgrading from before v0.54.0:** look for a caller that sends `null` meaning "I have nothing to say about this": it clears the
+field now on the Go target as it always did on the JavaScript one, and has to leave the field out. The JavaScript target used to
+record `null` for a field a command left out; such events are kept as they are, and still read as cleared. The Go target did
+so beside personal data, for personal fields and dates, and ignored it when reading: before generating such a domain again,
+look for a field given once and left out of a later event.
 
 `when: "hand"` and `repeated` events are **hand-written hooks**: the JS decider
 names them (`//@hand`, `//@hooks`, see the directives reference) and loads them
@@ -679,7 +696,8 @@ lower-camel convention (`Order` → `order`).
 This project reads documents of its vendored schema copy's version
 (`emschema/schema/eventmodeling.schema.json`), and an export declares it: from
 v0.39.0 the mark (`emschema.SchemaVersion`) is read from the copy's own default,
-so the two cannot differ. 6.8.0 is additive: an outcome's `set` may count a number
+so the two cannot differ. 6.9.0 changes no shape: a field an event leaves out stays as it was, and `null` clears it
+(What a command leaves out, above). 6.8.0 is additive: an outcome's `set` may count a number
 the state keeps up or down (Outcomes, above). 6.5.0 is additive: `questions` (above), and a hotspot may
 be pinned to a field, scenario, refusal, expected event or question and say what
 it `settles` and when it was `decided`. 6.4.2 changes the coordinating document only (0.4.0,

@@ -124,3 +124,21 @@ func TestForEachRowKeyFields(t *testing.T) {
 		t.Error("an event that names no row must be an error")
 	}
 }
+
+// A null the trigger says is passed on, as a plain automation passes it: it
+// clears (schema 6.9.0). A field the trigger leaves out, or a row has no value
+// for, says nothing.
+func TestForEachPassesOnANull(t *testing.T) {
+	f := clubRows
+	f.Sets, f.Match, f.Fields, f.FromRow = nil, [][2]string{{"clubId", "clubId"}}, []string{"clubId", "seat"}, []string{"seat"}
+	joined := []events.Event{{Type: "MemberJoined", AggregateID: "m1", Data: json.RawMessage(`{"clubId":"c1","seat":null}`)}}
+	for closed, want := range map[string]string{`{"clubId":"c1","reason":null}`: `{"reason":null}`, `{"clubId":"c1"}`: `{}`} {
+		out, err := f.Reactions(events.Event{Type: "ClubClosed", Data: json.RawMessage(closed)}, joined)
+		if err != nil || len(out) != 1 {
+			t.Fatalf("%v, %d reactions", err, len(out))
+		}
+		if got := string(out[0].Command.Payload); got != want {
+			t.Errorf("%s: sent %s, want %s", closed, got, want)
+		}
+	}
+}

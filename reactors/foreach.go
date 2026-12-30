@@ -117,8 +117,8 @@ func (f ForEach) Reactions(ev events.Event, history []events.Event) ([]Reaction,
 			}
 		}
 		for _, name := range f.FromEvent {
-			if !unset(data[name]) {
-				payload[name] = data[name]
+			if v, said := data[name]; said { // null too: it clears (schema 6.9.0)
+				payload[name] = v
 			}
 		}
 		raw, err := json.Marshal(payload)

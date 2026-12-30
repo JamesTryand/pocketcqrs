@@ -1363,7 +1363,7 @@ func (d Domain) forEachReactor(r Reactor) string {
 	b.WriteString("  return rows.filter((row) => match.every((m) => !unset(data[m.event]) && row[m.row] === data[m.event])).map((row) => {\n")
 	b.WriteString("    const payload = {};\n")
 	b.WriteString("    for (const name of fromRow) { if (!unset(row[name])) { payload[name] = row[name]; } }\n")
-	b.WriteString("    for (const name of fromEvent) { if (!unset(data[name])) { payload[name] = data[name]; } }\n")
+	b.WriteString("    for (const name of fromEvent) { if (data[name] !== undefined) { payload[name] = data[name]; } }\n")
 	fmt.Fprintf(&b, "    return { aggregate: '%s', id: row[%q], command: '%s', payload: payload };\n", r.Aggregate, r.IDField, r.Command)
 	b.WriteString("  });\n")
 	b.WriteString("}\n\n")

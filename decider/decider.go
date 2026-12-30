@@ -510,7 +510,12 @@ func encodePayload(ne *events.NewEvent) error {
 	if err != nil {
 		return err
 	}
-	ne.Data, ne.Payload = data, nil
+	if ne.Trim != nil {
+		if data, err = ne.Trim(data); err != nil {
+			return err
+		}
+	}
+	ne.Data, ne.Payload, ne.Trim = data, nil, nil
 	return nil
 }
 

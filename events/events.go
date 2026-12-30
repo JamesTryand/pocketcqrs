@@ -46,6 +46,9 @@ type NewEvent struct {
 	// Payload because it cannot marshal fresh plaintext itself (it refuses
 	// to). Never stored: by the time an event reaches the store, Data is set.
 	Payload any `json:"-"`
+	// Trim, when set with Payload, is applied to its encoding: a generated
+	// decider leaves out each field nobody gave (eventmodelschema 6.9.0).
+	Trim func(data []byte) ([]byte, error) `json:"-"`
 }
 
 // ErrUnencodedPayload: an event reached the store with a typed Payload the

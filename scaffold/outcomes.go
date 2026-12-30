@@ -252,6 +252,9 @@ func jsSetLiteral(set map[string]any) string {
 		key, _ := json.Marshal(k)
 		if ref, ok := set[k].(SetRef); ok {
 			parts[i] = string(key) + ": " + jsRefusalField(ref.Side, ref.Field)
+			if ref.Side == "state" { // unset, even by a null, says nothing: only the command clears (6.9.0)
+				parts[i] += " ?? undefined"
+			}
 			if ref.Add != 0 {
 				parts[i] = string(key) + ": (" + jsRefusalField(ref.Side, ref.Field) + " || 0)" + ref.counted()
 			}
@@ -387,31 +390,33 @@ func goOutcomeEvent(b *strings.Builder, v string, e Event, set map[string]any, f
 			fmt.Fprintf(b, "\t\t\t\t%sData.%s = %sCopy%d.V\n", v, ExportName(k), v, j)
 		}
 	}
-	if personal {
-		fmt.Fprintf(b, "\t\t\t\t%s := events.NewEvent{Type: %s, Payload: &%sData}\n", v, e.Name, v)
-		return
-	}
-	fmt.Fprintf(b, "\t\t\t\t%sBytes, err := json.Marshal(%sData)\n\t\t\t\tif err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", v, v)
 	// a field nobody gave stays out (schema 6.4.0): a literal is always
 	// given, and so is a count (6.8.0); a state copy when an event set the
 	// field; a command copy, and every other field, when the command gave it
-	fmt.Fprintf(b, "\t\t\t\tif %sBytes, err = unsetKeep(%sBytes, func(k string) bool {\n", v, v)
+	// (named as null, it is written as null: 6.9.0)
+	fmt.Fprintf(b, "\t\t\t\t%sSaid := func(k string) (given, named bool) {\n", v)
 	if len(names) > 0 {
 		b.WriteString("\t\t\t\t\tswitch k {\n")
 		for _, k := range names {
 			ref, ok := set[k].(SetRef)
 			switch {
 			case !ok || ref.Add != 0:
-				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn true\n", k)
+				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn true, true\n", k)
 			case ref.Side == "state":
-				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn s.Known[%q] != nil\n", k, ref.Field)
+				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn s.Known[%q] != nil, s.Known[%q] != nil\n", k, ref.Field, ref.Field)
 			default:
-				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn unsetGiven(cmd.Payload)[%q]\n", k, ref.Field)
+				fmt.Fprintf(b, "\t\t\t\t\tcase %q:\n\t\t\t\t\t\treturn unsetSaid(cmd.Payload, %q)\n", k, ref.Field)
 			}
 		}
 		b.WriteString("\t\t\t\t\t}\n")
 	}
-	b.WriteString("\t\t\t\t\treturn unsetGiven(cmd.Payload)[k]\n\t\t\t\t}); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n")
+	b.WriteString("\t\t\t\t\treturn unsetSaid(cmd.Payload, k)\n\t\t\t\t}\n")
+	if personal {
+		fmt.Fprintf(b, "\t\t\t\t%s := events.NewEvent{Type: %s, Payload: &%sData, Trim: func(data []byte) ([]byte, error) { return unsetKeep(data, %sSaid) }}\n", v, e.Name, v, v)
+		return
+	}
+	fmt.Fprintf(b, "\t\t\t\t%sBytes, err := json.Marshal(%sData)\n\t\t\t\tif err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", v, v)
+	fmt.Fprintf(b, "\t\t\t\tif %sBytes, err = unsetKeep(%sBytes, %sSaid); err != nil {\n\t\t\t\t\treturn nil, err\n\t\t\t\t}\n", v, v, v)
 	fmt.Fprintf(b, "\t\t\t\t%s := events.NewEvent{Type: %s, Data: %sBytes}\n", v, e.Name, v)
 }
 
