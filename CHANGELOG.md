@@ -3,6 +3,14 @@
 All notable changes to PocketCQRS. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions match git tags.
 
+## v0.52.1 — a program that starts to listen later is told what it passed by
+
+### Fixed
+
+- **The import also says what a new listener leaves out.** v0.52.0 compared only what a program sends. One that already listens to a system
+  has passed by every message no link of its own named, so an event it starts to listen to is heard only from then on: the import now says
+  that, and says when a link sends a new command or takes a field more. A system not listened to before is read from its beginning.
+
 ## v0.52.0 — a view's rows keep their names, and a new link says what it leaves out
 
 ### Added

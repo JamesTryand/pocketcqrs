@@ -449,7 +449,7 @@ func writeSlice(mapped *emschema.Mapped, outDir, docsDir string, force bool) (in
 // Inside a Go module (a go.mod in outDir or above it) it also writes the
 // wiring package (scaffold.GenerateGoWiring) and the document it embeds, and
 // returns the package's name; outside one, "". say is told what a link made
-// later leaves out (scaffold.NewlyPublished).
+// later leaves out (scaffold.NewlyPublished, scaffold.NewlyHeard).
 func writeSliceGo(mapped *emschema.Mapped, outDir string, docRaw []byte, force bool, se *emschema.SystemEdges, say func(string, ...any)) (int, string, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return 0, "", err
@@ -488,7 +488,7 @@ func writeSliceGo(mapped *emschema.Mapped, outDir string, docRaw []byte, force b
 			}
 			// read before it is written over; a file that is not there says nothing
 			was, _ := os.ReadFile(filepath.Join(outDir, scaffold.GoEdgesFile))
-			for _, says := range scaffold.NewlyPublished(string(was), se.Out) {
+			for _, says := range append(scaffold.NewlyPublished(string(was), se.Out), scaffold.NewlyHeard(string(was), se.In)...) {
 				say("  ! %s\n", says)
 			}
 			n, err := writeIfAbsent(filepath.Join(outDir, scaffold.GoEdgesFile), src, true)

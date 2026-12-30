@@ -108,6 +108,59 @@ func GenerateGoEdges(pkg, architecture, system string, ins []edges.In, outs []ed
 	return string(src), nil
 }
 
+// edgeInLines is one link of EdgesIn: its system, event, aggregate and command, and the lines that hold its fields.
+var edgeInLines = regexp.MustCompile(`(?m)^\t\{ID: "[^"]*", FromSystem: "([^"]*)", FromEvent: "([^"]*)", FromVersion: \d+,\r?\n` +
+	`\t\tAggregate: "([^"]*)", Command: "([^"]*)", [^\r\n]*\r?\n` +
+	`(\t\tFields: [^\r\n]*(?:\r?\n\t\tDerived: [^\r\n]*)?)`)
+
+var edgeInField = regexp.MustCompile(`"([^"]*)": "`)
+
+// NewlyHeard says what ins listens to that was, the edge tables' file as it
+// stands before ins is written over it, did not. A receiver has passed by
+// every message no link of its own named, so for a link made later it hears
+// only those that come after. Nothing for a first file, nor for a system it
+// did not listen to, whose messages it reads from the beginning, nor for a
+// newer version, whose messages are held until it is named.
+func NewlyHeard(was string, ins []edges.In) []string {
+	systems, heard, had := map[string]bool{}, map[[2]string]bool{}, map[[4]string][]string{}
+	for _, m := range edgeInLines.FindAllStringSubmatch(was, -1) {
+		k := [4]string{m[1], m[2], m[3], m[4]}
+		systems[m[1]], heard[[2]string{m[1], m[2]}] = true, true
+		had[k] = append(had[k], "")
+		for _, f := range edgeInField.FindAllStringSubmatch(m[5], -1) {
+			had[k] = append(had[k], f[1])
+		}
+	}
+	var says []string
+	for _, e := range ins {
+		if !systems[e.FromSystem] {
+			continue
+		}
+		fields, there := had[[4]string{e.FromSystem, e.FromEvent, e.Aggregate, e.Command}]
+		switch {
+		case !heard[[2]string{e.FromSystem, e.FromEvent}]:
+			says = append(says, fmt.Sprintf("%q from %s is heard from now on: a program that has already run passed by the ones sent before", e.FromEvent, e.FromSystem))
+			continue
+		case !there:
+			says = append(says, fmt.Sprintf("%q from %s sends %s from now on: the ones heard before did not", e.FromEvent, e.FromSystem, e.Command))
+			continue
+		}
+		var more []string
+		for _, takes := range []map[string]string{e.Fields, e.Derived} {
+			for f := range takes {
+				if !slices.Contains(fields, f) {
+					more = append(more, f)
+				}
+			}
+		}
+		if len(more) > 0 {
+			sort.Strings(more)
+			says = append(says, fmt.Sprintf("%s takes %s from %q from now on: the ones heard before went without", e.Command, strings.Join(more, ", "), e.FromEvent))
+		}
+	}
+	return says
+}
+
 var edgeOutLine = regexp.MustCompile(`(?m)^\t\{EventType: "[^"]*", System: "[^"]*", Event: "([^"]*)", Version: (\d+), Fields: \[\]string\{([^}]*)\}\},`)
 
 // NewlyPublished says what outs publishes that was, the edge tables' file as
